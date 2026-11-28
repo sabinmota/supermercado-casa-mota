@@ -154,10 +154,10 @@ Mira la foto y devuelve SOLO un objeto JSON (sin texto antes ni después) con es
       "unidades": número de la columna UNIDAD si la factura tiene DOS columnas de cantidad (CAJA y UNIDAD), o null,
       "unidad": "unidad facturada si aparece (CJ, UND, FD, PQ, SC…) o \\"\\"",
       "empaque": unidades vendibles que trae cada caja/fardo: de la columna de unidad (\\"CJ * 12\\" → 12) o, si no está ahí, de la descripción \\"A/B medida\\" (\\"4/128 OZ\\" → 4, \\"24/350 ML\\" → 24), o null,
-      "costo_unitario": precio de UNA unidad facturada (una caja si se factura por caja) SIN ITBIS y ya con el descuento,
+      "costo_unitario": precio de UNA unidad facturada (una caja si se factura por caja) SIN ITBIS: la columna PRECIO tal cual (si la línea trae una columna DESCUENTO en pesos, NO la restes tú: va en \"descuento_linea\"),
       "precio_con_itbis": precio de UNA unidad facturada CON ITBIS si hay esa columna, o null,
       "importe": total de la línea SIN ITBIS si hay esa columna, o null (NUNCA el número de la columna DESCUENTO),
-      "descuento_linea": número de la columna DESCUENTO de la línea si la hay, o null,
+      "descuento_linea": número de la columna DESCUENTO (en pesos) de la línea si la hay, o null. El sistema lo resta del VALOR antes del ITBIS,
       "precio_impreso": el número de la columna PRECIO tal cual está impreso en esa línea (también en las de regalo), o null,
       "importe_con_itbis": total de la línea CON ITBIS si hay esa columna (p. ej. VALOR C/ITBIS), o null,
       "itbis": ITBIS de la LÍNEA entera si hay columna de ITBIS (p. ej. VALOR ITBIS), o null,
@@ -179,6 +179,7 @@ Reglas:
 - 🔴 BONIFICACIÓN: si la columna TOTAL final de una línea está en 0.00 o vacía, esa línea es un REGALO aunque tenga precio y aunque la columna DESCUENTO traiga un número (ese descuento es el 100 % del valor): "promocion": true, "costo_unitario": 0, "importe": 0. El número del DESCUENTO va SOLO en "descuento_linea".
 - 🔴 "cantidad" es el número de la columna CANT. TAL CUAL. Ejemplo: "1.00 CJ * 12" → cantidad 1, unidad "CJ", empaque 12. "2.00 CJ * 24" → cantidad 2, empaque 24. NUNCA uses el empaque (12, 24…) ni el tamaño del producto (12/32 OZ, 24/350 ML…) como cantidad, y NUNCA multipliques la cantidad por el empaque.
 - "costo_unitario" es el precio de UNA unidad facturada SIN ITBIS: la columna PRECIO o PRECIO/UND S/ITBIS (si hay % de descuento, el precio ya descontado). NO le sumes el ITBIS. NO lo dividas entre el empaque.
+- 🔴 DESCUENTO EN PESOS POR LÍNEA (columnas PRECIO · VALOR · DESCUENTO · ITBIS · MONTO): copia PRECIO en "costo_unitario" y en "precio_impreso", VALOR (cantidad × precio) en "importe", DESCUENTO en "descuento_linea", ITBIS en "itbis" y MONTO en "importe_con_itbis". Ejemplo: 5 × 2,982.23 = 14,911.15 · descuento 2,910.96 · ITBIS 2,160.03 · monto 14,160.22 → costo_unitario 2982.23, importe 14911.15, descuento_linea 2910.96, itbis 2160.03, importe_con_itbis 14160.22. NO restes tú el descuento.
 - Comprueba CADA línea: cantidad × precio_con_itbis ≈ importe_con_itbis (o cantidad × costo_unitario ≈ importe). OJO: muchas facturas ponen en la columna TOTAL el importe YA CON ITBIS (cantidad × precio + ITBIS de la línea = TOTAL, p. ej. 10 × 2,443.00 + 3,908.80 = 28,338.80): en ese caso ese TOTAL va en "importe_con_itbis", no en "importe", y la cantidad está bien. Si no cuadra de ninguna de las dos formas, vuelve a leer la columna CANT.
 - Si el pie de la página trae "Sub total Cantidad Página", la suma de tus cantidades de esa página debe dar ese número.
 - "empaque": léelo de la columna de unidad ("CJ * 12"). Si no está ahí y la descripción trae «A/B medida», el empaque es A: "ACEITE 4/128 OZ" → 4 (4 galones de 128 oz), "24/350 ML" → 24, "1/24/350 ML" → 24. El tamaño de cada unidad (128 OZ, 350 ML, 360 GRS) NUNCA es el empaque. Si B no lleva medida (144/1, 20/5) o no hay nada, pon null: NO lo inventes.
@@ -270,6 +271,33 @@ function limpiar(obj) {
      * aunque la línea traiga precio. Si la IA la marca como regalo y el total
      * impreso es 0, lo que leyó como «importe» era el descuento. */
     if (x.promocion === true && ic === 0) { imp = 0; costo = 0; }
+    /* 574 · DESCUENTO DE LA LÍNEA EN PESOS (César Iglesias FV-0971253203:
+     * 5 FA × PRECIO 2,982.23 = VALOR 14,911.15 · DESCUENTO 2,910.96 · ITBIS
+     * 2,160.03 · MONTO 14,160.22). La IA copiaba PRECIO y VALOR y el descuento
+     * se quedaba fuera: costo por unidad 93.18 en vez de 77.33 (cálculo del
+     * dueño). Se resta AQUÍ: base = VALOR − DESCUENTO; costo = base ÷ cantidad.
+     * Nunca dos veces: si el precio leído ya es menor que el impreso, o
+     * VALOR + ITBIS ya da el MONTO, el descuento ya estaba dentro. */
+    let descAplicado = 0;
+    const itL = aNumero(x.itbis);
+    if (descL > 0 && cantidad > 0 && costo > 0) {
+      const bruto = cantidad * costo, tol = Math.max(0.05, bruto * 0.002);
+      const neto = bruto - descL;
+      const it = itL > 0 ? itL : 0;
+      const yaDentro = (precioLeido > 0 && costo < precioLeido - 0.005) ||
+        (ic > 0 && Math.abs(bruto + it - ic) <= tol && Math.abs(neto + it - ic) > tol);
+      if (neto > tol && !yaDentro) {
+        const cuadra = (ic > 0 && Math.abs(neto + it - ic) <= tol) || imp === null ||
+          Math.abs(imp - bruto) <= tol || Math.abs(imp - neto) <= tol || (it > 0 && Math.abs(imp - (neto + it)) <= tol);
+        if (cuadra) {
+          // la IA puso el MONTO (con ITBIS) como importe
+          if (imp !== null && it > 0 && Math.abs(imp - (neto + it)) <= tol && Math.abs(imp - neto) > tol && !(ic > 0)) ic = imp;
+          imp = r2(neto);
+          costo = neto / cantidad;
+          descAplicado = r2(descL);
+        }
+      }
+    }
     /* 567 · El TOTAL impreso de la línea YA trae el ITBIS (Merlodist:
      * 10 × 2,443.00 + 3,908.80 = 28,338.80) y la IA lo puso como «importe».
      * La cantidad está bien: el importe pasa a «con ITBIS» y no se corrige. */
@@ -324,7 +352,15 @@ function limpiar(obj) {
         /* 567 · Las cajas/unidades se compran ENTERAS: una cantidad entera no
          * se cambia por una con decimales (11.805). Se deja y se pide revisar. */
         const refEntera = Math.abs(ref - Math.round(ref)) <= 0.02;
-        if (cantidad !== null && Number.isInteger(cantidad) && !refEntera) revisar = true;
+        /* 574 · VALOR menor que cantidad × precio y VALOR + ITBIS = MONTO (tres
+         * columnas impresas que cuadran): el descuento ya está dentro del VALOR.
+         * La cantidad está bien; el costo es VALOR ÷ cantidad. */
+        const itE = itPre > 0 ? itPre : 0;
+        const descDentro = cantidad !== null && Number.isInteger(cantidad) && !refEntera &&
+          imp > 0 && costo > 0 && imp < cantidad * costo && ic > 0 && itE > 0 &&
+          Math.abs(imp + itE - ic) <= Math.max(0.05, ic * 0.002);
+        if (descDentro) { descAplicado = r2(cantidad * costo - imp); costo = imp / cantidad; }
+        else if (cantidad !== null && Number.isInteger(cantidad) && !refEntera) revisar = true;
         else { cantidad = r3(ref); corregida = true; }
       }
     }
@@ -357,6 +393,7 @@ function limpiar(obj) {
       itbis,
       exenta,
       precio_con_itbis_incluido: itbisB !== null,
+      descuento: descAplicado,   // 574 · descuento de la línea ya restado del precio
       corregida,
       revisar,
     });

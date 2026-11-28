@@ -1639,7 +1639,7 @@
         <td><input class="ct-in ct-in--desc" data-campo="descripcion" data-i="${i}" value="${esc(l.descripcion)}" maxlength="200" placeholder="Descripción"${dis} /></td>
         <td class="ct-l__prod">${celdaProducto(l, i)}</td>
         <td class="n"><input class="ct-in ct-in--num${l.iaNota === 'revisar' ? ' ct-in--revisar' : ''}" data-campo="cantidad" data-i="${i}" value="${esc(l.cantidad)}" inputmode="decimal" placeholder="0"${dis} />${notaCantidad(l)}</td>
-        <td class="n"><input class="ct-in ct-in--num" data-campo="costo" data-i="${i}" value="${esc(l.costo)}" inputmode="decimal" placeholder="0.00"${dis} /></td>
+        <td class="n"><input class="ct-in ct-in--num" data-campo="costo" data-i="${i}" value="${esc(l.costo)}" inputmode="decimal" placeholder="0.00"${dis} />${l.desc > 0 ? `<small class="ct-cu-nota ct-desc-nota" title="Descuento de la factura ya restado de este precio (antes del ITBIS)">desc. − ${money(l.desc)}</small>` : ''}</td>
         <td class="n ct-l__imp">${money(importe(l))}</td>
         <td class="n"><input class="ct-in ct-in--itb" data-campo="itbis" data-i="${i}" value="${esc(l.itbis)}" inputmode="decimal" placeholder="—" title="ITBIS impreso de la línea (0 solo si es exenta)"${dis} />${l.exenta ? '<small class="ct-cu-nota">exenta</small>' : (l.precioIncl ? '<small class="ct-cu-nota" title="El precio impreso ya traía el ITBIS: se separó en base + ITBIS">precio con ITBIS</small>' : '')}</td>
         <td class="n ct-l__emp">${celdaEmpaque(l, i, dis)}</td>
@@ -2507,6 +2507,30 @@
    * la 2.ª línea de 5656 es regalo y el costo sale 28,338.80 ÷ 210 = 134.95.
    * Si el precio del regalo × und/caja de la cobrada = precio de la caja,
    * el regalo viene en UNIDADES sueltas (und/caja 1), no en cajas. */
+  /* 574 · DESCUENTO del PIE que no llegó a las líneas (red de seguridad).
+   * Si líneas + ITBIS se pasan del total justo en el «Descuento» del pie
+   * (César Iglesias: 14,911.15 + 2,160.03 − 14,160.22 = 2,910.96), ese
+   * descuento falta en los precios. Con UNA sola línea cobrada se resta de su
+   * precio (base − descuento) ÷ cantidad. Con varias no se reparte a ciegas:
+   * se avisa. Devuelve 'aplicado', 'aviso' o ''. */
+  function descuentoPorPie(nuevas, tot) {
+    if (!tot || !(tot.total > 0) || !(tot.descuento > 0)) return '';
+    if (nuevas.some(l => l.desc > 0)) return '';   // el lector ya lo restó
+    const imp = l => r2(r3(num(l.cantidad) || 0) * r2(num(l.costo) || 0));
+    const itb = l => num(l.itbis) > 0 ? num(l.itbis) : 0;
+    const sobra = r2(nuevas.reduce((a, l) => a + imp(l) + itb(l), 0) - tot.total);
+    if (Math.abs(sobra - tot.descuento) > Math.max(1, tot.descuento * 0.002)) return '';
+    const cobradas = nuevas.filter(l => imp(l) > 0);
+    if (cobradas.length !== 1) return 'aviso';
+    const l = cobradas[0], c = r3(num(l.cantidad));
+    const neto = imp(l) - tot.descuento;
+    if (!(c > 0) || !(neto > 0)) return '';
+    l.costo = String(r2(neto / c));
+    l.desc = r2(tot.descuento);
+    l.iaNota = '';
+    return 'aplicado';
+  }
+
   function bonifPorPie(nuevas, tot) {
     if (!tot || !(tot.total > 0)) return 0;
     const imp = l => r2(r3(num(l.cantidad) || 0) * r2(num(l.costo) || 0));
@@ -2566,8 +2590,10 @@
       itbis: x.itbis !== null && x.itbis !== undefined && x.itbis !== '' && !isNaN(Number(x.itbis)) ? String(r2(Number(x.itbis))) : '',
       exenta: !!x.exenta,
       precioIncl: !!x.precio_con_itbis_incluido,   // 564 · caso B
+      desc: Number(x.descuento) > 0 ? r2(Number(x.descuento)) : 0,   // 574 · descuento de la línea ya restado
     }));
     const nBonifPie = bonifPorPie(nuevas, tot);
+    const descPie = descuentoPorPie(nuevas, tot);   // 574
     nuevas.forEach(autoEmparejar);
     if (S.lineas.length && !confirm(`La IA leyó ${plural(nuevas.length, 'línea', 'líneas')}.\n\nAceptar = SUSTITUIR las ${S.lineas.length} líneas actuales.\nCancelar = AÑADIRLAS al final.`)) {
       S.lineas = S.lineas.concat(nuevas);
@@ -2586,6 +2612,8 @@
       : (tot.total === null ? ' <b>No encontró el total de la factura: escríbelo a mano.</b>' : ' No encontró el ITBIS en el pie.');
     const extra =
       (provIa ? `<br>${provIa}` : '') +
+      (nuevas.some(l => l.desc > 0) ? `<br><i class="fas fa-tag"></i> <b>Descuento de la factura restado del precio</b> (${money(r2(nuevas.reduce((a, l) => a + (l.desc || 0), 0)))}), antes del ITBIS.` : '') +
+      (descPie === 'aviso' ? `<br><i class="fas fa-triangle-exclamation"></i> <b>El pie trae un descuento de ${money(tot.descuento)} que no está en las líneas</b>: réstalo del precio de cada línea a la que corresponda.` : '') +
       (nBonifPie ? `<br><i class="fas fa-gift"></i> <b>${plural(nBonifPie, 'línea pasada a bonificación', 'líneas pasadas a bonificación')}</b>: su total en la factura es 0.00 (el pie no cuadraba con ella cobrada). Sus unidades se suman a la línea cobrada.` : '') +
       (nCorr ? `<br><i class="fas fa-wrench"></i> <b>${plural(nCorr, 'cantidad corregida', 'cantidades corregidas')}</b> con los importes impresos en la factura (la IA había leído otra cosa, p. ej. el empaque «* 12»).` : '') +
       (nRev ? `<br><i class="fas fa-triangle-exclamation"></i> <b>${plural(nRev, 'cantidad', 'cantidades')} por revisar</b>: coincide${nRev === 1 ? '' : 'n'} con el empaque de la caja.` : '') +
@@ -2719,6 +2747,8 @@
       if (!campo || !l) return;
       l[campo] = el.value;
       // 562 · si el empleado toca la cantidad, el aviso de la IA ya no aplica
+      // 574 · si el empleado cambia el precio, la nota del descuento ya no aplica
+      if (campo === 'costo' && l.desc) { l.desc = 0; el.parentElement.querySelector('.ct-desc-nota')?.remove(); }
       if (campo === 'cantidad' && l.iaNota) {
         l.iaNota = '';
         el.classList.remove('ct-in--revisar');
