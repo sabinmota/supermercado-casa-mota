@@ -145,7 +145,8 @@ Mira la foto y devuelve SOLO un objeto JSON (sin texto antes ni después) con es
   "descuento": número con el DESCUENTO total del bloque de totales, o null,
   "itbis": número con el ITBIS (impuesto) TOTAL cobrado en la factura, o null,
   "total": número con el TOTAL A PAGAR final de la factura (ya con ITBIS), o null,
-  "exento": número con el SUB-TOTAL EXENTO / TOTAL EXENTO de la factura completa si aparece, o null,
+  "exento": número con el SUB-TOTAL EXENTO / TOTAL EXENTO de la factura completa si aparece (o el Sub-total de la columna NO GRAVADO), o null,
+  "tasa_itbis": porcentaje del ITBIS que dice el pie (\"18% ITBIS\" → 18, \"ITBIS 16%\" → 16), o null,
   "lineas": [
     { "codigo": "código del artículo o de barras si aparece, o \\"\\"",
       "descripcion": "descripción del artículo tal como está escrita",
@@ -159,6 +160,9 @@ Mira la foto y devuelve SOLO un objeto JSON (sin texto antes ni después) con es
       "importe": total de la línea SIN ITBIS si hay esa columna, o null (NUNCA el número de la columna DESCUENTO),
       "descuento_linea": número de la columna DESCUENTO (en pesos) de la línea si la hay, o null. El sistema lo resta del VALOR antes del ITBIS,
       "precio_impreso": el número de la columna PRECIO tal cual está impreso en esa línea (también en las de regalo), o null,
+      "importe_columna": \"gravado\" si el importe de la línea está en la columna GRAVADO, \"no_gravado\" si está en la columna NO GRAVADO / EXENTO, o null si la factura no tiene esas dos columnas,
+      "unidades_totales": número de la columna UNIDADES cuando la factura trae UNIDADES y CAJAS en columnas separadas (total de unidades de la línea), o null,
+      "descuento_especial": número (sin signo) de una fila \"Descuento por especial\" / \"Descuento\" SIN código que está justo DEBAJO de esta línea, o null,
       "importe_con_itbis": total de la línea CON ITBIS si hay esa columna (p. ej. VALOR C/ITBIS), o null,
       "itbis": ITBIS de la LÍNEA entera si hay columna de ITBIS (p. ej. VALOR ITBIS), o null,
       "exenta": true si la línea está marcada como exenta (una \\"E\\" junto al código o la cantidad), o false,
@@ -180,6 +184,12 @@ Reglas:
 - 🔴 "cantidad" es el número de la columna CANT. TAL CUAL. Ejemplo: "1.00 CJ * 12" → cantidad 1, unidad "CJ", empaque 12. "2.00 CJ * 24" → cantidad 2, empaque 24. NUNCA uses el empaque (12, 24…) ni el tamaño del producto (12/32 OZ, 24/350 ML…) como cantidad, y NUNCA multipliques la cantidad por el empaque.
 - "costo_unitario" es el precio de UNA unidad facturada SIN ITBIS: la columna PRECIO o PRECIO/UND S/ITBIS (si hay % de descuento, el precio ya descontado). NO le sumes el ITBIS. NO lo dividas entre el empaque.
 - 🔴 DESCUENTO EN PESOS POR LÍNEA (columnas PRECIO · VALOR · DESCUENTO · ITBIS · MONTO): copia PRECIO en "costo_unitario" y en "precio_impreso", VALOR (cantidad × precio) en "importe", DESCUENTO en "descuento_linea", ITBIS en "itbis" y MONTO en "importe_con_itbis". Ejemplo: 5 × 2,982.23 = 14,911.15 · descuento 2,910.96 · ITBIS 2,160.03 · monto 14,160.22 → costo_unitario 2982.23, importe 14911.15, descuento_linea 2910.96, itbis 2160.03, importe_con_itbis 14160.22. NO restes tú el descuento.
+- 🔴 FACTURAS CON COLUMNAS «GRAVADO» Y «NO GRAVADO» (p. ej. GOYA): el ITBIS NO viene por línea; solo el 18 % al pie. Cada línea tiene su importe en UNA de las dos columnas: si está en GRAVADO → "importe_columna": "gravado" e "itbis": null (el sistema lo calcula); si está en NO GRAVADO → "importe_columna": "no_gravado", "exenta": true, "itbis": 0. NUNCA dejes "importe_columna" en null en una factura así. En "importe" copia el número de esa columna TAL CUAL.
+  Columnas «Unidades | Cajas | Codigo»: "cantidad" = CAJAS, "unidades_totales" = UNIDADES, "costo_unitario" = PRECIO (es el precio de UNA caja).
+  Ejemplos reales: "24 | 2 | 2195 | 12/12.5 OZ. FL. AGUA DE COCO | 1,380.00 | 2,760.00 |" → cantidad 2, unidades_totales 24, costo_unitario 1380, importe 2760, importe_columna "gravado", itbis null. "14 | 1 | 2612 | 14/32 OZ. ARROZ INTEGRAL | 1,540.00 | | 1,540.00" → cantidad 1, unidades_totales 14, costo_unitario 1540, importe 1540, importe_columna "no_gravado", exenta true, itbis 0.
+- 🔴 FILA «Descuento por especial» (sin unidades, sin cajas y sin código, con un número negativo en PRECIO): NO es una línea. Va en "descuento_especial" de la línea de ARRIBA (sin signo). El importe de esa línea de arriba YA lo trae restado: "48 | 2 | 2785 | 24/11.8 OZ AGUA DE COCO | 1,800.00 | 3,312.00" + "Descuento por especial -144.00" → cantidad 2, costo_unitario 1800, importe 3312 (2 × 1,800 − 2 × 144), descuento_especial 144.
+- 🔴 NO CORRAS LOS PRECIOS: el PRECIO de cada línea está en la MISMA fila que su código. Las filas de descuento no tienen código: después de ellas, la siguiente línea sigue con SU propio precio. Comprueba cada línea: cantidad (cajas) × precio = importe de su columna (salvo las que tienen descuento especial). Si no cuadra, vuelve a leer ESA fila.
+- Pie con dos columnas (Gravado | No gravado): "subtotal" = la suma de los dos Sub-total; "exento" = el Sub-total de NO GRAVADO; "descuento" = la suma de los descuentos del pie (p. ej. «Descuento por Avería»); "itbis" = el ITBIS impreso; "total" = Total General; "tasa_itbis" = el % del ITBIS.
 - Comprueba CADA línea: cantidad × precio_con_itbis ≈ importe_con_itbis (o cantidad × costo_unitario ≈ importe). OJO: muchas facturas ponen en la columna TOTAL el importe YA CON ITBIS (cantidad × precio + ITBIS de la línea = TOTAL, p. ej. 10 × 2,443.00 + 3,908.80 = 28,338.80): en ese caso ese TOTAL va en "importe_con_itbis", no en "importe", y la cantidad está bien. Si no cuadra de ninguna de las dos formas, vuelve a leer la columna CANT.
 - Si el pie de la página trae "Sub total Cantidad Página", la suma de tus cantidades de esa página debe dar ese número.
 - "empaque": léelo de la columna de unidad ("CJ * 12"). Si no está ahí y la descripción trae «A/B medida», el empaque es A: "ACEITE 4/128 OZ" → 4 (4 galones de 128 oz), "24/350 ML" → 24, "1/24/350 ML" → 24. El tamaño de cada unidad (128 OZ, 350 ML, 360 GRS) NUNCA es el empaque. Si B no lleva medida (144/1, 20/5) o no hay nada, pon null: NO lo inventes.
@@ -336,6 +346,33 @@ function limpiar(obj) {
     /* Primero el par CON ITBIS (son dos columnas impresas: PRECIO/UND C/ITBIS y
      * VALOR C/ITBIS); el par sin ITBIS a veces lo calcula la propia IA con su
      * cantidad equivocada y se «confirmaría» solo. */
+    /* 575 · FACTURAS CON COLUMNAS «GRAVADO / NO GRAVADO» (Goya 272225): el
+     * importe impreso en esa columna MANDA (ya trae el «Descuento por
+     * especial»). Unidades ÷ Cajas = und/caja (método del dueño: el importe
+     * se divide entre las UNIDADES: 5,040 ÷ 36, no ÷ 18). Si cajas × precio no
+     * da el importe: o es el descuento especial (se anota), o la IA corrió el
+     * precio de fila (se corrige: precio = importe ÷ cajas, y se avisa). */
+    const colTxt = String(x.importe_columna || '').toLowerCase().replace(/[\s_.-]/g, '');
+    const colGrav = colTxt === 'gravado';
+    const colExe = colTxt === 'nogravado' || colTxt === 'exento';
+    let precioCorr = false, colOK = false;
+    if ((colGrav || colExe) && imp > 0 && cantidad > 0 && !promocion) {
+      const uTot = aNumero(x.unidades_totales);
+      if (uTot > 0 && uTot <= 999999) {
+        const k = uTot / cantidad;
+        if (Math.abs(k - Math.round(k)) < 1e-6 && Math.round(k) >= 1 && Math.round(k) <= 1000) emp = Math.round(k);
+        else if (Number.isInteger(uTot)) { cantidad = uTot; emp = 1; unidadTxt = 'UND'; }   // la IA confundió cajas y unidades
+      }
+      const tolC = Math.max(0.05, imp * 0.002);
+      if (!(costo > 0)) costo = imp / cantidad;
+      else if (Math.abs(cantidad * costo - imp) > tolC) {
+        const dif = cantidad * costo - imp, esp = aNumero(x.descuento_especial);
+        if (dif > 0 && esp > 0 && (Math.abs(dif - esp * cantidad) <= tolC || Math.abs(dif - esp) <= tolC)) descAplicado = r2(dif);
+        else precioCorr = true;
+        costo = imp / cantidad;
+      }
+      colOK = true;
+    }
     const ref = (ic > 0 && pc > 0) ? ic / pc : ((imp > 0 && costo > 0) ? imp / costo : null);
     let corregida = false, revisar = false;
     /* 567 · Antes de «corregir»: si cantidad × precio (+ ITBIS impreso de la
@@ -347,7 +384,7 @@ function limpiar(obj) {
       const it = itPre > 0 ? itPre : 0;
       confirmada = [imp, ic].some(t => t > 0 && (Math.abs(t - bruto) <= tol || (it && Math.abs(t - (bruto + it)) <= tol)));
     }
-    if (!confirmada && ref !== null && ref > 0 && ref <= 999999) {
+    if (!confirmada && !colOK && ref !== null && ref > 0 && ref <= 999999) {
       if (cantidad === null || Math.abs(cantidad - ref) > Math.max(0.011, ref * 0.01)) {
         /* 567 · Las cajas/unidades se compran ENTERAS: una cantidad entera no
          * se cambia por una con decimales (11.805). Se deja y se pide revisar. */
@@ -381,7 +418,7 @@ function limpiar(obj) {
       const it = aNumero(x.itbis);
       if (it !== null && it >= 0 && it < 1e9) itbis = r2(it);
     }
-    const exenta = x.exenta === true && (itbis === null || itbis === 0);
+    const exenta = (x.exenta === true || colExe) && (itbis === null || itbis === 0);
     if (exenta) itbis = 0;
     lineas.push({
       codigo: aTexto(x.codigo ?? x.code, 40),
@@ -394,6 +431,8 @@ function limpiar(obj) {
       exenta,
       precio_con_itbis_incluido: itbisB !== null,
       descuento: descAplicado,   // 574 · descuento de la línea ya restado del precio
+      gravado: colGrav ? true : (colExe ? false : null),   // 575 · columna GRAVADO / NO GRAVADO
+      precio_corregido: precioCorr,                        // 575 · precio = importe ÷ cajas
       corregida,
       revisar,
     });
@@ -455,6 +494,8 @@ function limpiar(obj) {
     itbis: monto(o.itbis ?? o.impuesto, true),
     exento: monto(o.exento, true),
     total: monto(o.total, false),
+    // 575 · % del ITBIS del pie (solo tasas dominicanas razonables)
+    tasa_itbis: (() => { const t = aNumero(o.tasa_itbis); return t > 0 && t <= 30 ? t : null; })(),
     lineas,
   };
 }

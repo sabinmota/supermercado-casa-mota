@@ -1528,6 +1528,19 @@
     }
   }
 
+  /* 575 · ITBIS CALCULADO para facturas que solo dicen GRAVADO / NO GRAVADO
+   * (Goya 272225: el ITBIS viene solo al pie, «18% ITBIS»). Método del dueño:
+   * costo = importe ÷ unidades × (1 − d) × 1.18 → sazón azafrán 5,040 ÷ 36 ×
+   * 0.98 × 1.18 = 161.90. Para que el costo del panel dé eso, el ITBIS de la
+   * línea = importe × (1 − d) × tasa (d = descuento invisible del proveedor).
+   * Se recalcula al cambiar cantidad, precio o proveedor; si el empleado
+   * escribe el ITBIS a mano, manda lo suyo. Las de NO GRAVADO van con 0. */
+  function itbisAutoLinea(l) {
+    if (!l || !l.itbisAuto) return;
+    const t = Number(l.tasa) > 0 ? Number(l.tasa) : 18;
+    l.itbis = String(r2(importe(l) * (1 - descInvisible() / 100) * t / 100));
+  }
+
   function descInvisible() {
     const p = provPorId($('ctRecProv')?.value);
     const d = Number(p && p.descuento_invisible);
@@ -1641,7 +1654,7 @@
         <td class="n"><input class="ct-in ct-in--num${l.iaNota === 'revisar' ? ' ct-in--revisar' : ''}" data-campo="cantidad" data-i="${i}" value="${esc(l.cantidad)}" inputmode="decimal" placeholder="0"${dis} />${notaCantidad(l)}</td>
         <td class="n"><input class="ct-in ct-in--num" data-campo="costo" data-i="${i}" value="${esc(l.costo)}" inputmode="decimal" placeholder="0.00"${dis} />${l.desc > 0 ? `<small class="ct-cu-nota ct-desc-nota" title="Descuento de la factura ya restado de este precio (antes del ITBIS)">desc. − ${money(l.desc)}</small>` : ''}</td>
         <td class="n ct-l__imp">${money(importe(l))}</td>
-        <td class="n"><input class="ct-in ct-in--itb" data-campo="itbis" data-i="${i}" value="${esc(l.itbis)}" inputmode="decimal" placeholder="—" title="ITBIS impreso de la línea (0 solo si es exenta)"${dis} />${l.exenta ? '<small class="ct-cu-nota">exenta</small>' : (l.precioIncl ? '<small class="ct-cu-nota" title="El precio impreso ya traía el ITBIS: se separó en base + ITBIS">precio con ITBIS</small>' : '')}</td>
+        <td class="n"><input class="ct-in ct-in--itb" data-campo="itbis" data-i="${i}" value="${esc(l.itbis)}" inputmode="decimal" placeholder="—" title="ITBIS impreso de la línea (0 solo si es exenta)"${dis} />${l.exenta ? '<small class="ct-cu-nota">exenta (no gravado)</small>' : l.itbisAuto ? `<small class="ct-cu-nota ct-itb-auto" title="La factura solo dice GRAVADO: ITBIS = importe × (1 − descuento invisible) × ${esc(l.tasa)} %">${esc(l.tasa)} % calculado</small>` : (l.precioIncl ? '<small class="ct-cu-nota" title="El precio impreso ya traía el ITBIS: se separó en base + ITBIS">precio con ITBIS</small>' : '')}</td>
         <td class="n ct-l__emp">${celdaEmpaque(l, i, dis)}</td>
         <td class="n ct-l__cu">${celdaCostoUnidad(l)}</td>
         <td>${dis ? '' : `<button type="button" class="action-btn action-btn-del" data-act="quitar" data-i="${i}" title="Quitar línea"><i class="fas fa-trash"></i></button>`}</td>
@@ -2379,6 +2392,7 @@
       // 568 · proveedor: el de la primera página que lo traiga (mejor si trae RNC)
       if (r.proveedor && (!f.proveedor || (!f.proveedor.rnc && r.proveedor.rnc))) f.proveedor = r.proveedor;
       if (!f.cliente_rnc && r.cliente_rnc) f.cliente_rnc = r.cliente_rnc;
+      if (!f.tasa_itbis && r.tasa_itbis) f.tasa_itbis = r.tasa_itbis;   // 575
       const ls = Array.isArray(r.lineas) ? r.lineas : [];
       f.lineas = f.lineas.concat(ls);
       const P = r.pagina, txt = N > 1 ? `Página ${i + 1}` : 'La factura';
@@ -2591,7 +2605,12 @@
       exenta: !!x.exenta,
       precioIncl: !!x.precio_con_itbis_incluido,   // 564 · caso B
       desc: Number(x.descuento) > 0 ? r2(Number(x.descuento)) : 0,   // 574 · descuento de la línea ya restado
+      // 575 · columna GRAVADO sin ITBIS por línea (Goya): el ITBIS se calcula con la tasa del pie
+      itbisAuto: x.gravado === true && !(Number(x.itbis) > 0),
+      tasa: Number(f.tasa_itbis) > 0 ? Number(f.tasa_itbis) : 18,
+      precioCorr: !!x.precio_corregido,
     }));
+    nuevas.forEach(itbisAutoLinea);   // 575
     const nBonifPie = bonifPorPie(nuevas, tot);
     const descPie = descuentoPorPie(nuevas, tot);   // 574
     nuevas.forEach(autoEmparejar);
@@ -2612,6 +2631,8 @@
       : (tot.total === null ? ' <b>No encontró el total de la factura: escríbelo a mano.</b>' : ' No encontró el ITBIS en el pie.');
     const extra =
       (provIa ? `<br>${provIa}` : '') +
+      (nuevas.some(l => l.itbisAuto) ? `<br><i class="fas fa-percent"></i> <b>${plural(nuevas.filter(l => l.itbisAuto).length, 'línea gravada', 'líneas gravadas')}</b> sin ITBIS por línea: se calculó con el ${esc(nuevas.find(l => l.itbisAuto).tasa)} % del pie (antes del ITBIS se resta el descuento invisible del proveedor). ${nuevas.filter(l => l.exenta).length ? `${plural(nuevas.filter(l => l.exenta).length, 'línea', 'líneas')} en NO GRAVADO van exentas.` : ''}` : '') +
+      (nuevas.some(l => l.precioCorr) ? `<br><i class="fas fa-wrench"></i> <b>${plural(nuevas.filter(l => l.precioCorr).length, 'precio corregido', 'precios corregidos')}</b> con el importe impreso de su línea (la IA lo había leído de otra fila): revísalos con la foto.` : '') +
       (nuevas.some(l => l.desc > 0) ? `<br><i class="fas fa-tag"></i> <b>Descuento de la factura restado del precio</b> (${money(r2(nuevas.reduce((a, l) => a + (l.desc || 0), 0)))}), antes del ITBIS.` : '') +
       (descPie === 'aviso' ? `<br><i class="fas fa-triangle-exclamation"></i> <b>El pie trae un descuento de ${money(tot.descuento)} que no está en las líneas</b>: réstalo del precio de cada línea a la que corresponda.` : '') +
       (nBonifPie ? `<br><i class="fas fa-gift"></i> <b>${plural(nBonifPie, 'línea pasada a bonificación', 'líneas pasadas a bonificación')}</b>: su total en la factura es 0.00 (el pie no cuadraba con ella cobrada). Sus unidades se suman a la línea cobrada.` : '') +
@@ -2708,6 +2729,7 @@
     // Recepción
     $('ctRecFecha').value = hoy();
     $('ctRecProv').addEventListener('change', async () => {
+      S.lineas.forEach(itbisAutoLinea);   // 575 · el ITBIS calculado depende del descuento invisible
       autoProntoPago('rec');   // 573
       if (window.CasaMotaRefs) await window.CasaMotaRefs.cargar();
       S.lineas.forEach(autoEmparejar);
@@ -2754,7 +2776,16 @@
         el.classList.remove('ct-in--revisar');
         el.parentElement.querySelector('.ct-cant-nota')?.remove();
       }
-      if (campo === 'itbis') l.exenta = false;   // 565 · el ITBIS escrito a mano manda
+      if (campo === 'itbis') {
+        l.exenta = false;   // 565 · el ITBIS escrito a mano manda
+        if (l.itbisAuto) { l.itbisAuto = false; el.parentElement.querySelector('.ct-itb-auto')?.remove(); }   // 575
+      }
+      // 575 · ITBIS calculado: sigue al importe
+      if ((campo === 'cantidad' || campo === 'costo') && l.itbisAuto) {
+        itbisAutoLinea(l);
+        const inp = el.closest('tr').querySelector('input[data-campo="itbis"]');
+        if (inp) inp.value = l.itbis;
+      }
       // 566 · und/caja: lo que escribe el empleado manda; si cambia la descripción
       // y el und/caja venía de ella (o estaba vacío), se vuelve a sacar de ahí
       if (campo === 'empaque' && l.empDesc) { l.empDesc = false; el.parentElement.querySelector('.ct-cu-nota')?.remove(); }
