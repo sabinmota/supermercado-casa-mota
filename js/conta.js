@@ -1577,8 +1577,20 @@
     if (!ex.length) return { estado: 'ninguna' };
     const suma = r2(ex.reduce((a, l) => a + importe(l), 0));
     const pie = S.iaTot ? S.iaTot.exento : null;
+    if (pie !== null && pie !== undefined && Math.abs(suma - pie) < 1) return { estado: 'si', suma, pie, n: ex.length };
+    /* 578 · Prodal FC/2026/19321: todas las líneas dicen «Exento» pero el pie
+     * pone «Exento 0.00» y «Base imponible 278,000» (el pie se contradice).
+     * Si el pie trae ITBIS 0 (o ninguno), NINGUNA línea lleva ITBIS y las
+     * líneas suman justo el total, no hay impuesto en toda la factura: las
+     * exentas quedan acreditadas por el total. */
+    const t = S.iaTot || {};
+    if (t.total > 0 && (t.itbis === null || t.itbis === undefined || t.itbis === 0) &&
+        S.lineas.every(l => num(l.itbis) === 0)) {
+      const todo = r2(S.lineas.reduce((a, l) => a + importe(l), 0));
+      if (Math.abs(todo - t.total) < 1) return { estado: 'si_total', suma, pie, n: ex.length };
+    }
     if (pie === null || pie === undefined) return { estado: 'sin_pie', suma, n: ex.length };
-    return { estado: Math.abs(suma - pie) < 1 ? 'si' : 'no', suma, pie, n: ex.length };
+    return { estado: 'no', suma, pie, n: ex.length };
   }
 
   function costoUnidad(l) {
@@ -1779,6 +1791,7 @@
     // 565 · exentas acreditadas (o no) con el «Total exento» del pie
     const ex = estadoExentas();
     if (ex.estado === 'si') h += `<div><span><i class="fas fa-circle-check"></i> Exentas acreditadas con el pie</span><b>${money(ex.suma)}</b></div>`;
+    else if (ex.estado === 'si_total') h += `<div><span><i class="fas fa-circle-check"></i> Exentas acreditadas: la factura no lleva ITBIS y las líneas suman el total${ex.pie !== null && ex.pie !== undefined ? ` (el «Exento» del pie dice ${money(ex.pie)}, pero el total cuadra)` : ''}</span><b>${money(ex.suma)}</b></div>`;   // 578
     else if (ex.estado === 'no') h += `<div class="ct-dif"><span><i class="fas fa-triangle-exclamation"></i> Las líneas exentas suman ${money(ex.suma)} y el «Total exento» del pie dice ${money(ex.pie)}: quedan Pendiente hasta revisarlas.</span><b>${money(r2(ex.suma - ex.pie))}</b></div>`;
     else if (ex.estado === 'sin_pie') h += `<div class="ct-cred-txt"><span><i class="fas fa-circle-question"></i> Exentas sin «Total exento» en el pie para comprobarlas: revísalas con la foto</span><b>${plural(ex.n, 'línea', 'líneas')}</b></div>`;
     // 565 · promociones licuadas
