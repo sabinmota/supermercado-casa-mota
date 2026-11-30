@@ -26,6 +26,15 @@
  *     admite imágenes, se pasa al siguiente, y si ninguno sirve se dice cuál
  *     falló y por qué (el empleado sigue pudiendo meter las líneas a mano).
  *   · Opcional: GROQ_VISION_MODEL pone primero otro modelo de la lista.
+ *   · 577 · DEEPSEEK (pedido del dueño 30-nov): si en Cloudflare existe la
+ *     variable secreta DEEPSEEK_API_KEY, se intenta PRIMERO DeepSeek y Groq
+ *     queda de respaldo. DEEPSEEK_MODEL = nombre exacto del modelo (el que
+ *     diga la consola de DeepSeek; si falta se usa «deepseek-chat»).
+ *     DEEPSEEK_BASE_URL opcional (por defecto https://api.deepseek.com).
+ *     Si DeepSeek falla (clave, saldo, modelo sin imágenes, caído, respuesta
+ *     ilegible) se lee con Groq y el panel avisa del motivo. Un fallo «de
+ *     configuración» lo aparta 30 min para no gastar una llamada cada vez.
+ *     🔴 La clave NUNCA va en un archivo del repositorio (.env): se publicaría.
  *
  * QUIÉN PUEDE USARLO (antes de gastar nada en Groq):
  *   Se pregunta a la base `conta_avisos(vale)` (seguridad/111). Esa función
@@ -56,12 +65,35 @@ let _modeloBueno = { nombre: '', hasta: 0 };
 const MODELO_BUENO_MS = 30 * 60_000;
 
 function ordenModelos(env, ahora = Date.now()) {
+  if (!env.GROQ_API_KEY) return [];
   const lista = MODELOS_VISION.slice();
   const subir = m => { const i = lista.indexOf(m); if (i > 0) { lista.splice(i, 1); lista.unshift(m); } };
   if (MODELOS_VISION.includes(env.GROQ_VISION_MODEL)) subir(env.GROQ_VISION_MODEL);
   if (_modeloBueno.nombre && _modeloBueno.hasta > ahora) subir(_modeloBueno.nombre);
   return lista;
 }
+
+/* 577 · DeepSeek (opcional, primero si hay clave). */
+let _deepseekMalo = { motivo: '', hasta: 0 };
+const DEEPSEEK_MALO_MS = 30 * 60_000;
+const DEEPSEEK_TIMEOUT_MS = 90_000;
+function modeloDeepseek(env) {
+  const m = String(env.DEEPSEEK_MODEL || '').trim();
+  return /^[A-Za-z0-9._:\/-]{2,80}$/.test(m) ? m : 'deepseek-chat';
+}
+function urlDeepseek(env) {
+  const b = String(env.DEEPSEEK_BASE_URL || '').trim().replace(/\/+$/, '');
+  const base = /^https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9._\/-]*)?$/.test(b) ? b : 'https://api.deepseek.com';
+  return base + '/chat/completions';
+}
+/* Lista completa de candidatos: { prov: 'deepseek'|'groq', modelo } */
+function candidatos(env, ahora = Date.now()) {
+  const c = [];
+  if (env.DEEPSEEK_API_KEY && !(_deepseekMalo.hasta > ahora)) c.push({ prov: 'deepseek', modelo: modeloDeepseek(env) });
+  ordenModelos(env, ahora).forEach(m => c.push({ prov: 'groq', modelo: m }));
+  return c;
+}
+const nombreProv = p => p === 'deepseek' ? 'DeepSeek' : 'Groq';
 
 /* La foto llega ya reducida por el navegador (≈1.800 px, JPEG, < 3,8 MB en
  * base64). Groq admite como máximo 4 MB de imagen en base64. */
@@ -194,6 +226,7 @@ Reglas:
 - Si el pie de la página trae "Sub total Cantidad Página", la suma de tus cantidades de esa página debe dar ese número.
 - "empaque": léelo de la columna de unidad ("CJ * 12"). Si no está ahí y la descripción trae «A/B medida», el empaque es A: "ACEITE 4/128 OZ" → 4 (4 galones de 128 oz), "24/350 ML" → 24, "1/24/350 ML" → 24. El tamaño de cada unidad (128 OZ, 350 ML, 360 GRS) NUNCA es el empaque. Si B no lleva medida (144/1, 20/5) o no hay nada, pon null: NO lo inventes.
 - "itbis" de la línea: cópialo de la columna de ITBIS tal cual. Una casilla vacía NO es exenta: pon null.
+- Columna UNIDAD con texto: "Unidad", "UND", "Saco", "Funda" → "unidad" con ese texto y "empaque": 1. "Fardo de 6 Unidades" → "unidad": "Fardo de 6 Unidades" y "empaque": 6. Copia SIEMPRE el texto completo de esa columna en "unidad".
 - Línea de REGALO ("promocion": true): copia la cantidad regalada tal cual y pon "costo_unitario": 0 e "importe": 0. NO la juntes con la línea cobrada: va en su propia entrada. Los envases en préstamo (canastas, gavetas) NO son promoción.
 - Copia las columnas TAL CUAL están impresas; no calcules tú el ITBIS. Si la columna PRECIO ya trae el ITBIS incluido (precio × cantidad = importe + ITBIS), pon ese precio en "costo_unitario" igualmente, el importe impreso en "importe" y el ITBIS impreso en "itbis": el sistema lo separa.
 - TOTALES: casi siempre están al pie de la última página, en un bloque con filas como SUBTOTAL, DESCUENTO, ITBIS (o "ITBIS 18%", "ITBIS 16%", "I.T.B.I.S.", "IMPUESTO", "IMP.") y TOTAL / TOTAL A PAGAR / NETO A PAGAR. Léelo con mucho cuidado, cifra por cifra.
@@ -255,6 +288,15 @@ function limpiar(obj) {
     let emp = aNumero(x.empaque);
     let unidadTxt = aTexto(x.unidad, 10);
     if (!(emp >= 1 && emp <= 1000 && Number.isInteger(emp))) emp = null;   // 1 = se factura por unidad
+    /* 576 · Und/caja desde la columna UNIDAD (Coopearroz 2754173): «Unidad»
+     * (sacos de 50 y 25 lb) → 1; «Fardo de 6 Unidades» → 6. Antes, si la IA
+     * dejaba el empaque vacío, la línea quedaba en «falta und/caja». */
+    if (emp === null) {
+      const uFull = aTexto(x.unidad, 60);
+      const mU = /(?:de|x|\*|\/)\s*(\d{1,4})\s*(?:unidades|unidad|unid|und|uds|u)\b/i.exec(uFull);
+      if (mU && Number(mU[1]) >= 1 && Number(mU[1]) <= 1000) emp = Number(mU[1]);
+      else if (/^(unidad(es)?|und|unid|uds?|u|saco|sacos|funda|fundas|pieza|piezas|pza|pz|botella|lata|gal[oó]n)\.?$/i.test(uFull.trim())) emp = 1;
+    }
     /* 567 · Facturas con DOS columnas de cantidad, CAJA y UNIDAD (Merlodist):
      * «CAJA 0 · UNIDAD 10» son 10 UNIDADES sueltas (empaque 1), no 10 cajas.
      * Si no, la bonificación de 10 unidades se contaba como 10 cajas de 20. */
@@ -523,11 +565,13 @@ function esperaGroq(res, msg) {
   return 0;
 }
 
-async function llamarGroq(env, modelo, imagen, conExtras, aviso) {
+async function llamarIa(env, cand, imagen, conExtras, aviso) {
+  const ds = cand.prov === 'deepseek';
+  const modelo = cand.modelo;
   const cuerpo = {
     model: modelo,
     temperature: 0,
-    max_completion_tokens: 8192,
+    ...(ds ? { max_tokens: 8192 } : { max_completion_tokens: 8192 }),
     messages: [{
       role: 'user',
       content: [
@@ -539,13 +583,13 @@ async function llamarGroq(env, modelo, imagen, conExtras, aviso) {
   if (conExtras) {
     cuerpo.response_format = { type: 'json_object' };
     /* Qwen razona: que no devuelva el razonamiento, solo la respuesta. */
-    if (/qwen/i.test(modelo)) cuerpo.reasoning_format = 'hidden';
+    if (!ds && /qwen/i.test(modelo)) cuerpo.reasoning_format = 'hidden';
   }
-  return fetch(GROQ_URL, {
+  return fetch(ds ? urlDeepseek(env) : GROQ_URL, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.GROQ_API_KEY}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ds ? env.DEEPSEEK_API_KEY : env.GROQ_API_KEY}` },
     body: JSON.stringify(cuerpo),
-    signal: AbortSignal.timeout(GROQ_TIMEOUT_MS),
+    signal: AbortSignal.timeout(ds ? DEEPSEEK_TIMEOUT_MS : GROQ_TIMEOUT_MS),
   });
 }
 
@@ -555,8 +599,11 @@ export function onRequestGet(context) {
   return json({
     ok: true,
     servicio: 'lector-facturas-casamota',
-    configurado: Boolean(env.GROQ_API_KEY),
-    modelos: ordenModelos(env),
+    configurado: Boolean(env.GROQ_API_KEY || env.DEEPSEEK_API_KEY),
+    deepseek: env.DEEPSEEK_API_KEY
+      ? { modelo: modeloDeepseek(env), apartado: _deepseekMalo.hasta > Date.now() ? _deepseekMalo.motivo : '' }
+      : null,
+    modelos: candidatos(env).map(c => `${nombreProv(c.prov)} · ${c.modelo}`),
   });
 }
 
@@ -564,8 +611,8 @@ export function onRequestGet(context) {
 export async function onRequestPost(context) {
   const { request, env } = context;
 
-  if (!env || !env.GROQ_API_KEY) {
-    return json({ ok: false, error: 'Falta GROQ_API_KEY en Cloudflare (la misma clave de Maya).' }, 500);
+  if (!env || !(env.GROQ_API_KEY || env.DEEPSEEK_API_KEY)) {
+    return json({ ok: false, error: 'Falta GROQ_API_KEY o DEEPSEEK_API_KEY en Cloudflare.' }, 500);
   }
 
   const origin = request.headers.get('Origin');
@@ -618,11 +665,25 @@ export async function onRequestPost(context) {
    * bloqueado/no existe en la cuenta o no admite imágenes; cualquier otro
    * error (cupo, clave, foto grande) se devuelve tal cual. */
   const fallos = [];
-  for (const modelo of ordenModelos(env)) {
-    const r = await probarModelo(env, modelo, imagen, aviso);
+  let avisoModelo = '';
+  const lista = candidatos(env);
+  for (let k = 0; k < lista.length; k++) {
+    const cand = lista[k], modelo = cand.modelo;
+    const r = await probarModelo(env, cand, imagen, aviso);
     if (r.ok) {
-      _modeloBueno = { nombre: modelo, hasta: Date.now() + MODELO_BUENO_MS };
-      return json({ ok: true, modelo, factura: limpiar(r.crudo) });
+      if (cand.prov === 'groq') _modeloBueno = { nombre: modelo, hasta: Date.now() + MODELO_BUENO_MS };
+      return json({ ok: true, modelo: `${nombreProv(cand.prov)} · ${modelo}`, aviso_modelo: avisoModelo, factura: limpiar(r.crudo) });
+    }
+    /* 577 · DeepSeek falla por lo que sea → se lee con Groq (si hay) y se avisa. */
+    if (cand.prov === 'deepseek') {
+      const motivo = r.motivo || r.error || 'error desconocido';
+      if (r.config) _deepseekMalo = { motivo, hasta: Date.now() + DEEPSEEK_MALO_MS };
+      if (k < lista.length - 1) {
+        avisoModelo = `DeepSeek no pudo leer la factura (${motivo}); se leyó con Groq.`;
+        fallos.push(`DeepSeek ${modelo}: ${motivo}`);
+        continue;
+      }
+      return json({ ok: false, error: `DeepSeek no pudo leer la factura: ${motivo}` }, r.status || 502);
     }
     if (!r.siguiente) {
       const extra = r.espera ? { 'Retry-After': String(r.espera) } : {};
@@ -634,7 +695,7 @@ export async function onRequestPost(context) {
 
   return json({
     ok: false,
-    error: 'Ningún modelo de tu cuenta de Groq puede leer fotos ahora mismo (' + fallos.join(' · ') + '). ' +
+    error: 'Ningún modelo configurado puede leer fotos ahora mismo (' + fallos.join(' · ') + '). ' +
            'Marca qwen/qwen3.8-27b en console.groq.com → Allowed Models (organización y proyecto). ' +
            'Mientras tanto puedes meter las líneas a mano.',
     fallos,
@@ -645,15 +706,17 @@ export async function onRequestPost(context) {
  *   { ok: true, crudo }                       → leyó la factura
  *   { ok: false, siguiente: true, motivo }    → este modelo no sirve, probar otro
  *   { ok: false, siguiente: false, status, error } → parar y avisar */
-async function probarModelo(env, modelo, imagen, aviso) {
+async function probarModelo(env, cand, imagen, aviso) {
+  if (cand.prov === 'deepseek') return probarDeepseek(env, cand, imagen, aviso);
+  const modelo = cand.modelo;
   let res;
   try {
-    res = await llamarGroq(env, modelo, imagen, true, aviso);
+    res = await llamarIa(env, cand, imagen, true, aviso);
     /* Si el modelo no acepta el modo JSON o el formato de razonamiento, se
      * repite sin esos extras (el texto se limpia igual). Solo un reintento. */
     if (res.status === 400) {
       const t = await res.clone().text().catch(() => '');
-      if (/response_format|reasoning_format|json/i.test(t)) res = await llamarGroq(env, modelo, imagen, false, aviso);
+      if (/response_format|reasoning_format|json/i.test(t)) res = await llamarIa(env, cand, imagen, false, aviso);
     }
   } catch (e) {
     const tarde = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
@@ -698,6 +761,45 @@ async function probarModelo(env, modelo, imagen, aviso) {
     return { ok: false, siguiente: false, status: 502,
       error: 'La IA no devolvió las líneas en un formato legible. Prueba otra vez o con una foto más clara.' };
   }
+  return { ok: true, crudo };
+}
+
+/* 577 · Una lectura con DeepSeek. Cualquier fallo devuelve { ok:false, motivo,
+ * config } y el que llama pasa a Groq. config = fallo que no se arregla
+ * reintentando (clave, saldo, modelo inexistente o sin imágenes). */
+async function probarDeepseek(env, cand, imagen, aviso) {
+  let res;
+  try {
+    res = await llamarIa(env, cand, imagen, true, aviso);
+    if (res.status === 400 || res.status === 422) {
+      const t = await res.clone().text().catch(() => '');
+      if (/response_format|json/i.test(t) && !/image/i.test(t)) res = await llamarIa(env, cand, imagen, false, aviso);
+    }
+  } catch (e) {
+    const tarde = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
+    return { ok: false, motivo: tarde ? 'tardó demasiado' : 'no se pudo contactar' };
+  }
+  if (!res.ok) {
+    const t = await res.text().catch(() => '');
+    let msg = '';
+    try { msg = (JSON.parse(t).error || {}).message || ''; } catch { msg = t.slice(0, 160); }
+    msg = String(msg).slice(0, 160);
+    if (res.status === 401) return { ok: false, config: true, motivo: 'la clave DEEPSEEK_API_KEY no es válida' };
+    if (res.status === 402) return { ok: false, config: true, motivo: 'la cuenta de DeepSeek no tiene saldo' };
+    if (res.status === 429) return { ok: false, motivo: 'límite de peticiones de DeepSeek' };
+    if (/(image|vision|multimodal|image_url|unknown variant|content.*(type|part))/i.test(msg)) {
+      return { ok: false, config: true, motivo: `el modelo «${cand.modelo}» no admite imágenes` };
+    }
+    if (res.status === 404 || /model/i.test(msg) && /(not exist|not found|invalid)/i.test(msg)) {
+      return { ok: false, config: true, motivo: `el modelo «${cand.modelo}» no existe (revisa DEEPSEEK_MODEL)` };
+    }
+    return { ok: false, motivo: `error ${res.status}${msg ? ': ' + msg : ''}` };
+  }
+  let datos;
+  try { datos = await res.json(); } catch { return { ok: false, motivo: 'respuesta no válida' }; }
+  const msj = datos && datos.choices && datos.choices[0] && datos.choices[0].message;
+  const crudo = sacarJson(msj ? msj.content : '');
+  if (!crudo) return { ok: false, motivo: 'no devolvió las líneas en formato legible' };
   return { ok: true, crudo };
 }
 

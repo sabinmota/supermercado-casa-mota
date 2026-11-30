@@ -1654,7 +1654,7 @@
         <td class="n"><input class="ct-in ct-in--num${l.iaNota === 'revisar' ? ' ct-in--revisar' : ''}" data-campo="cantidad" data-i="${i}" value="${esc(l.cantidad)}" inputmode="decimal" placeholder="0"${dis} />${notaCantidad(l)}</td>
         <td class="n"><input class="ct-in ct-in--num" data-campo="costo" data-i="${i}" value="${esc(l.costo)}" inputmode="decimal" placeholder="0.00"${dis} />${l.desc > 0 ? `<small class="ct-cu-nota ct-desc-nota" title="Descuento de la factura ya restado de este precio (antes del ITBIS)">desc. − ${money(l.desc)}</small>` : ''}</td>
         <td class="n ct-l__imp">${money(importe(l))}</td>
-        <td class="n"><input class="ct-in ct-in--itb" data-campo="itbis" data-i="${i}" value="${esc(l.itbis)}" inputmode="decimal" placeholder="—" title="ITBIS impreso de la línea (0 solo si es exenta)"${dis} />${l.exenta ? '<small class="ct-cu-nota">exenta (no gravado)</small>' : l.itbisAuto ? `<small class="ct-cu-nota ct-itb-auto" title="La factura solo dice GRAVADO: ITBIS = importe × (1 − descuento invisible) × ${esc(l.tasa)} %">${esc(l.tasa)} % calculado</small>` : (l.precioIncl ? '<small class="ct-cu-nota" title="El precio impreso ya traía el ITBIS: se separó en base + ITBIS">precio con ITBIS</small>' : '')}</td>
+        <td class="n"><input class="ct-in ct-in--itb" data-campo="itbis" data-i="${i}" value="${esc(l.itbis)}" inputmode="decimal" placeholder="—" title="ITBIS impreso de la línea (0 solo si es exenta)"${dis} />${l.exenta ? '<small class="ct-cu-nota">exenta (no gravado)</small>' : l.itbisCero ? '<small class="ct-cu-nota ct-itb-cero" title="El pie de la factura no trae ITBIS y las líneas suman el total">sin ITBIS en la factura</small>' : l.itbisAuto ? `<small class="ct-cu-nota ct-itb-auto" title="La factura solo dice GRAVADO: ITBIS = importe × (1 − descuento invisible) × ${esc(l.tasa)} %">${esc(l.tasa)} % calculado</small>` : (l.precioIncl ? '<small class="ct-cu-nota" title="El precio impreso ya traía el ITBIS: se separó en base + ITBIS">precio con ITBIS</small>' : '')}</td>
         <td class="n ct-l__emp">${celdaEmpaque(l, i, dis)}</td>
         <td class="n ct-l__cu">${celdaCostoUnidad(l)}</td>
         <td>${dis ? '' : `<button type="button" class="action-btn action-btn-del" data-act="quitar" data-i="${i}" title="Quitar línea"><i class="fas fa-trash"></i></button>`}</td>
@@ -2365,7 +2365,12 @@
       if ((res.status === 404 || res.status === 405) && !(j && j.error)) {
         throw new Error(`El lector de facturas no está publicado todavía (${res.status}): falta subir functions/api/factura-ia.js.`);
       }
-      if (res.ok && j && j.ok) return j.factura || {};
+      if (res.ok && j && j.ok) {   // 577 · qué modelo leyó la página y si DeepSeek falló
+        const fa = j.factura || {};
+        fa._modelo = String(j.modelo || '').slice(0, 80);
+        fa._avisoModelo = String(j.aviso_modelo || '').slice(0, 300);
+        return fa;
+      }
       if (res.status === 429 && !(j && j.diario) && intento < MAX_REINTENTOS) {
         const seg = Math.min(120, Math.max(1, Number(j && j.espera) || Number(res.headers.get('Retry-After')) || 15));
         await esperarIa(seg, `La IA está ocupada (límite por minuto de Groq)${txt}.`);
@@ -2393,6 +2398,8 @@
       if (r.proveedor && (!f.proveedor || (!f.proveedor.rnc && r.proveedor.rnc))) f.proveedor = r.proveedor;
       if (!f.cliente_rnc && r.cliente_rnc) f.cliente_rnc = r.cliente_rnc;
       if (!f.tasa_itbis && r.tasa_itbis) f.tasa_itbis = r.tasa_itbis;   // 575
+      if (r._modelo && !(f.modelos || []).includes(r._modelo)) f.modelos = (f.modelos || []).concat(r._modelo);   // 577
+      if (r._avisoModelo && !f.avisos.includes(r._avisoModelo)) f.avisos.push(r._avisoModelo);
       const ls = Array.isArray(r.lineas) ? r.lineas : [];
       f.lineas = f.lineas.concat(ls);
       const P = r.pagina, txt = N > 1 ? `Página ${i + 1}` : 'La factura';
@@ -2527,6 +2534,22 @@
    * descuento falta en los precios. Con UNA sola línea cobrada se resta de su
    * precio (base − descuento) ÷ cantidad. Con varias no se reparte a ciegas:
    * se avisa. Devuelve 'aplicado', 'aviso' o ''. */
+  /* 576 · FACTURA SIN ITBIS (Coopearroz 2754173, arroz exento: Sub Total
+   * 612,600 · Descuento 0 · Importe Total 612,600). Si el pie no trae ITBIS
+   * (vacío o 0) y las líneas suman justo el total, el ITBIS de cada línea es
+   * 0: antes quedaban en «falta el ITBIS de la línea». Si alguna línea trae
+   * ITBIS o lo calcula (575), no se toca nada. Devuelve cuántas se pusieron. */
+  function itbisCeroPorPie(nuevas, tot) {
+    if (!tot || !(tot.total > 0) || (tot.itbis !== null && tot.itbis !== 0)) return 0;
+    if (nuevas.some(l => num(l.itbis) > 0 || l.itbisAuto)) return 0;
+    const imp = l => r2(r3(num(l.cantidad) || 0) * r2(num(l.costo) || 0));
+    const suma = r2(nuevas.reduce((a, l) => a + imp(l), 0));
+    if (Math.abs(suma - tot.total) > Math.max(1, tot.total * 0.001)) return 0;
+    let n = 0;
+    nuevas.forEach(l => { if (l.itbis === '' || l.itbis == null) { l.itbis = '0'; l.itbisCero = true; n++; } });
+    return n;
+  }
+
   function descuentoPorPie(nuevas, tot) {
     if (!tot || !(tot.total > 0) || !(tot.descuento > 0)) return '';
     if (nuevas.some(l => l.desc > 0)) return '';   // el lector ya lo restó
@@ -2613,6 +2636,7 @@
     nuevas.forEach(itbisAutoLinea);   // 575
     const nBonifPie = bonifPorPie(nuevas, tot);
     const descPie = descuentoPorPie(nuevas, tot);   // 574
+    const nSinItb = itbisCeroPorPie(nuevas, tot);   // 576
     nuevas.forEach(autoEmparejar);
     if (S.lineas.length && !confirm(`La IA leyó ${plural(nuevas.length, 'línea', 'líneas')}.\n\nAceptar = SUSTITUIR las ${S.lineas.length} líneas actuales.\nCancelar = AÑADIRLAS al final.`)) {
       S.lineas = S.lineas.concat(nuevas);
@@ -2631,6 +2655,7 @@
       : (tot.total === null ? ' <b>No encontró el total de la factura: escríbelo a mano.</b>' : ' No encontró el ITBIS en el pie.');
     const extra =
       (provIa ? `<br>${provIa}` : '') +
+      (nSinItb ? `<br><i class="fas fa-circle-info"></i> <b>Factura sin ITBIS</b>: el pie no trae impuesto y las líneas suman el total, así que se puso ITBIS 0 en ${plural(nSinItb, 'línea', 'líneas')}.` : '') +
       (nuevas.some(l => l.itbisAuto) ? `<br><i class="fas fa-percent"></i> <b>${plural(nuevas.filter(l => l.itbisAuto).length, 'línea gravada', 'líneas gravadas')}</b> sin ITBIS por línea: se calculó con el ${esc(nuevas.find(l => l.itbisAuto).tasa)} % del pie (antes del ITBIS se resta el descuento invisible del proveedor). ${nuevas.filter(l => l.exenta).length ? `${plural(nuevas.filter(l => l.exenta).length, 'línea', 'líneas')} en NO GRAVADO van exentas.` : ''}` : '') +
       (nuevas.some(l => l.precioCorr) ? `<br><i class="fas fa-wrench"></i> <b>${plural(nuevas.filter(l => l.precioCorr).length, 'precio corregido', 'precios corregidos')}</b> con el importe impreso de su línea (la IA lo había leído de otra fila): revísalos con la foto.` : '') +
       (nuevas.some(l => l.desc > 0) ? `<br><i class="fas fa-tag"></i> <b>Descuento de la factura restado del precio</b> (${money(r2(nuevas.reduce((a, l) => a + (l.desc || 0), 0)))}), antes del ITBIS.` : '') +
@@ -2642,6 +2667,7 @@
     iaEstado(`<i class="fas ${avisos.length || nRev ? 'fa-triangle-exclamation' : 'fa-circle-check'}"></i> La IA leyó <b>${plural(nuevas.length, 'línea', 'líneas')}</b>${pags}: ` +
       `${emp} emparejada${emp === 1 ? '' : 's'} por referencia o código de barras, ${nuevas.length - emp} no emparejada${nuevas.length - emp === 1 ? '' : 's'}.` +
       `${faltan ? ` <b>${faltan} con cantidad o costo por completar.</b>` : ''}${pie}${extra} ` +
+      (Array.isArray(f.modelos) && f.modelos.length ? `<br><small class="ct-gris"><i class="fas fa-robot"></i> Leída con ${esc(f.modelos.join(' y '))}</small>` : '') +   // 577
       `<br><b>Revisa cada línea con las fotos antes de confirmar</b>: la IA puede equivocarse.`, avisos.length || nRev ? 'aviso' : 'ok');
     pintarLineas();
     pintarTotalesRec();
@@ -2779,6 +2805,7 @@
       if (campo === 'itbis') {
         l.exenta = false;   // 565 · el ITBIS escrito a mano manda
         if (l.itbisAuto) { l.itbisAuto = false; el.parentElement.querySelector('.ct-itb-auto')?.remove(); }   // 575
+        if (l.itbisCero) { l.itbisCero = false; el.parentElement.querySelector('.ct-itb-cero')?.remove(); }   // 576
       }
       // 575 · ITBIS calculado: sigue al importe
       if ((campo === 'cantidad' || campo === 'costo') && l.itbisAuto) {
