@@ -1036,9 +1036,9 @@
           <!-- 559 · Varias páginas: primero se suben TODAS, después «Analizar con IA» -->
           <div class="ct-ia">
             <label class="ct-ia__btn" id="ctIaBtn">
-              <input type="file" id="ctIaFoto" accept="image/*" multiple hidden />
+              <input type="file" id="ctIaFoto" accept="image/*,application/pdf,.pdf" multiple hidden />
               <i class="fas fa-wand-magic-sparkles"></i>
-              <span><b>Leer la factura con IA</b><small>Sube las fotos de TODAS las páginas de la factura y después pulsa «Analizar con IA».</small></span>
+              <span><b>Leer la factura con IA</b><small>Sube las fotos de TODAS las páginas o el PDF de la factura y después pulsa «Analizar con IA».</small></span>
             </label>
             <div class="ct-ia__estado" id="ctIaEstado" hidden></div>
           </div>
@@ -4101,7 +4101,7 @@
   <!-- 523 · Mayoristas: lista, alta y pedido al por mayor (seguridad/99-100) -->
   <script src="js/mayoristas-panel.js?v=1"></script>
   <!-- 553 · Contabilidad: proveedores, cuentas por pagar, recepción (seguridad/111) -->
-  <script src="js/conta.js?v=30"></script>
+  <script src="js/conta.js?v=31"></script>
   <!-- Vigilancia de pedidos: auto-refresco cada 30 s + aviso sonoro -->
   <script src="js/pedidos-vigilancia.js?v=9"></script>
   <!-- Módulos extras: Reportes, Cupones, Notificaciones, PDF -->

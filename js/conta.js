@@ -2278,17 +2278,25 @@
   async function agregarPaginas(files) {
     const lista = Array.from(files || []);
     if (!lista.length || S.iaLeyendo || soloEmparejar()) return;
-    const sitio = MAX_PAGINAS - S.paginas.length;
-    if (sitio <= 0) { toast(`Máximo ${MAX_PAGINAS} páginas por factura.`, 'warn'); return; }
-    if (lista.length > sitio) toast(`Solo se añaden ${sitio}: máximo ${MAX_PAGINAS} páginas por factura.`, 'warn');
-    iaEstado('<i class="fas fa-spinner fa-spin"></i> Preparando las fotos…', 'info');
+    if (MAX_PAGINAS - S.paginas.length <= 0) { toast(`Máximo ${MAX_PAGINAS} páginas por factura.`, 'warn'); return; }
+    iaEstado('<i class="fas fa-spinner fa-spin"></i> Preparando las páginas…', 'info');
     let mal = '';
-    for (const f of lista.slice(0, sitio)) {
-      try { S.paginas.push({ src: await prepararFoto(f), res: null }); }
-      catch (e) { mal = e.message || 'No se pudo abrir la foto.'; }
+    for (const f of lista) {
+      const sitio = MAX_PAGINAS - S.paginas.length;
+      if (sitio <= 0) { mal = `Solo caben ${MAX_PAGINAS} páginas por factura: el resto no se añadió.`; break; }
+      try {
+        if (esPdf(f)) {   // 580 · cada página del PDF entra como una página más
+          iaEstado('<i class="fas fa-spinner fa-spin"></i> Convirtiendo el PDF en páginas…', 'info');
+          const r = await pdfAPaginas(f, sitio);
+          r.paginas.forEach(src => S.paginas.push({ src, res: null }));
+          if (r.total > r.paginas.length) mal = `El PDF tiene ${r.total} páginas y solo cabían ${r.paginas.length} (máximo ${MAX_PAGINAS} por factura).`;
+        } else {
+          S.paginas.push({ src: await prepararFoto(f), res: null });
+        }
+      } catch (e) { mal = e.message || 'No se pudo abrir el archivo.'; }
     }
     pintarPaginas();
-    if (!S.paginas.length) { iaEstado(`<i class="fas fa-triangle-exclamation"></i> ${esc(mal || 'No se pudo abrir la foto.')}`, 'error'); return; }
+    if (!S.paginas.length) { iaEstado(`<i class="fas fa-triangle-exclamation"></i> ${esc(mal || 'No se pudo abrir el archivo.')}`, 'error'); return; }
     estadoListas(mal);
   }
 
@@ -2317,7 +2325,7 @@
   /* Reduce la foto en el navegador (lado mayor 1.800 px, JPEG) para que
    * viaje rápido y quepa en el límite de Groq (4 MB en base64). */
   async function prepararFoto(file) {
-    if (!file || !/^image\//.test(file.type || 'image/')) throw new Error('El archivo no es una imagen.');
+    if (!file || !/^image\//.test(file.type || 'image/')) throw new Error('El archivo no es una foto ni un PDF.');
     const url = URL.createObjectURL(file);
     try {
       const img = await new Promise((ok, mal) => {
@@ -2335,13 +2343,78 @@
       const ctx = c.getContext('2d');
       ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
       ctx.drawImage(img, 0, 0, w, h);
-      let q = 0.85;
-      let data = c.toDataURL('image/jpeg', q);
-      while (data.length > 3500000 && q > 0.45) { q -= 0.1; data = c.toDataURL('image/jpeg', q); }
-      if (data.length > 3800000) throw new Error('La foto es demasiado grande incluso reducida.');
-      return data;
+      return canvasAJpeg(c);
     } finally {
       URL.revokeObjectURL(url);
+    }
+  }
+
+  /* JPEG de < 3,8 MB en base64 (límite de la IA): baja la calidad si hace falta. */
+  function canvasAJpeg(c) {
+    let q = 0.85;
+    let data = c.toDataURL('image/jpeg', q);
+    while (data.length > 3500000 && q > 0.45) { q -= 0.1; data = c.toDataURL('image/jpeg', q); }
+    if (data.length > 3800000) throw new Error('La página es demasiado grande incluso reducida.');
+    return data;
+  }
+
+  /* 580 · FACTURAS EN PDF (pedido del dueño 30-nov). Cada página del PDF se
+   * dibuja como imagen EN EL NAVEGADOR con pdf.js (copia local en vendor/,
+   * se carga solo la primera vez que se elige un PDF) y entra como una página
+   * más: la IA (DeepSeek o Qwen) recibe lo mismo que con una foto, así que el
+   * lector del servidor no cambia. El PDF no se guarda en ningún sitio.
+   * isEvalSupported:false → cierra el fallo de seguridad CVE-2024-4367 de
+   * pdf.js (un PDF con una fuente trucada podía ejecutar código). */
+  const PDFJS_DIR = 'vendor/pdfjs-3.11.174/';
+  let _pdfjs = null;
+  function cargarPdfJs() {
+    if (window.pdfjsLib && window.pdfjsLib.getDocument) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_DIR + 'pdf.worker.min.js';
+      return Promise.resolve(window.pdfjsLib);
+    }
+    if (_pdfjs) return _pdfjs;
+    _pdfjs = new Promise((ok, mal) => {
+      const s = document.createElement('script');
+      s.src = PDFJS_DIR + 'pdf.min.js';
+      s.onload = () => (window.pdfjsLib && window.pdfjsLib.getDocument) ? ok(window.pdfjsLib) : mal(new Error('No se pudo cargar el lector de PDF.'));
+      s.onerror = () => mal(new Error('No se pudo cargar el lector de PDF. Revisa la conexión.'));
+      document.head.appendChild(s);
+    }).then(lib => { lib.GlobalWorkerOptions.workerSrc = PDFJS_DIR + 'pdf.worker.min.js'; return lib; })
+      .catch(e => { _pdfjs = null; throw e; });
+    return _pdfjs;
+  }
+  const esPdf = f => !!f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
+  async function pdfAPaginas(file, max) {
+    if (file.size > 30 * 1024 * 1024) throw new Error('El PDF es demasiado grande (máximo 30 MB).');
+    const lib = await cargarPdfJs();
+    let doc;
+    try {
+      doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+    } catch (e) {
+      if (e && e.name === 'PasswordException') throw new Error('El PDF tiene contraseña: quítasela o sube una captura de cada página.');
+      throw new Error('No se pudo abrir el PDF (¿está dañado?). Prueba con una captura de cada página.');
+    }
+    try {
+      const n = Math.min(doc.numPages, max);
+      const paginas = [];
+      for (let i = 1; i <= n; i++) {
+        const pag = await doc.getPage(i);
+        const v1 = pag.getViewport({ scale: 1 });
+        // lado mayor 1.800 px, como las fotos (nítido y dentro del límite de la IA)
+        const vp = pag.getViewport({ scale: Math.min(4, 1800 / Math.max(v1.width, v1.height)) });
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(vp.width));
+        c.height = Math.max(1, Math.round(vp.height));
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        await pag.render({ canvasContext: ctx, viewport: vp }).promise;
+        paginas.push(canvasAJpeg(c));
+        pag.cleanup();
+      }
+      if (!paginas.length) throw new Error('El PDF no tiene páginas.');
+      return { paginas, total: doc.numPages };
+    } finally {
+      doc.destroy();
     }
   }
 
