@@ -2476,11 +2476,24 @@ function _pintarMayor() {
   const precio = parseFloat(document.getElementById('pMayorPrecio')?.value);
   const cRaw   = (document.getElementById('pMayorCosto')?.value || '').trim();
   const m = _margenDe({ price: precio, costo: cRaw === '' ? null : parseFloat(cRaw) });
-  if (m === null) { el.textContent = '—'; el.style.color = '#6b7280'; el.style.fontWeight = ''; }
+  // 583 · solo el porcentaje (como el margen normal) + markup al por mayor al lado
+  if (m === null) { el.textContent = '—'; el.style.color = '#6b7280'; el.style.fontWeight = ''; el.title = ''; }
   else {
-    el.textContent = `${m.toFixed(1)} %  ·  gana RD$ ${fmt$(precio - parseFloat(cRaw))}`;
+    el.textContent = `${m.toFixed(1)} %`;
+    el.title = `Margen ${m.toFixed(2)} % sobre el precio`;
     el.style.color = _colorMargen(m);
     el.style.fontWeight = '700';
+  }
+  const mk = document.getElementById('pMayorMarkup');
+  if (mk) {
+    const k = _markupDe({ price: precio, costo: cRaw === '' ? null : parseFloat(cRaw) });
+    if (k === null) { mk.textContent = '—'; mk.style.color = '#6b7280'; mk.style.fontWeight = ''; mk.title = ''; }
+    else {
+      mk.textContent = `${k.toFixed(1)} %`;
+      mk.title = `Markup ${k.toFixed(2)} % sobre el costo`;
+      mk.style.color = _colorMargen(m);
+      mk.style.fontWeight = '700';
+    }
   }
   const ref = document.getElementById('pMayorRef');
   if (ref) {
