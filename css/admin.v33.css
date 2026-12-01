@@ -719,6 +719,9 @@ input, select, textarea { font-family: var(--font); }
 .ai-keys-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 @media (max-width: 600px) { .ai-keys-grid { grid-template-columns: 1fr; } }
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+/* 581 · Costo | Margen | Markup: el margen ya no ocupa media fila */
+.form-row.form-row--margen { grid-template-columns: 1fr .62fr .62fr; }   /* 582 · margen y markup del mismo ancho */
+.form-calc { font-size: .88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .req { color: var(--red); }
 
 /* ============================================================
@@ -1955,6 +1958,9 @@ input, select, textarea { font-family: var(--font); }
   .main-content { margin-left: var(--sidebar-w-collapsed); }
   .kpi-grid, .kpi-grid-5 { grid-template-columns: 1fr 1fr; }
   .form-row { grid-template-columns: 1fr; }
+  /* 581 · en móvil: costo a lo ancho; margen y markup lado a lado */
+  .form-row.form-row--margen { grid-template-columns: 1fr 1fr; }
+  .form-row--margen > .form-group:first-child { grid-column: 1 / -1; }
   .settings-grid { grid-template-columns: 1fr; }
   .topbar-search { display:none; }
 }

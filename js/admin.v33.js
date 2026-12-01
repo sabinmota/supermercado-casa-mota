@@ -2440,10 +2440,31 @@ function _pintarMargen() {
   const precio = parseFloat(document.getElementById('pPrice')?.value);
   const cRaw   = (document.getElementById('pCosto')?.value || '').trim();
   const m = _margenDe({ price: precio, costo: cRaw === '' ? null : parseFloat(cRaw) });
-  if (m === null) { el.textContent = '—'; el.style.color = '#6b7280'; el.style.fontWeight = ''; return; }
-  el.textContent = `${m.toFixed(1)} %  ·  gana RD$ ${fmt$(precio - parseFloat(cRaw))}`;
+  // 581 · Markup = (precio − costo) ÷ costo (sobre el costo). Mismo color que el margen.
+  const mk = document.getElementById('pMarkup');
+  const k = _markupDe({ price: precio, costo: cRaw === '' ? null : parseFloat(cRaw) });
+  if (mk) {
+    if (k === null) { mk.textContent = '—'; mk.style.color = '#6b7280'; mk.style.fontWeight = ''; mk.title = ''; }
+    else {
+      mk.textContent = `${k.toFixed(1)} %`;
+      mk.style.color = _colorMargen(m);
+      mk.style.fontWeight = '700';
+      mk.title = `Markup ${k.toFixed(2)} % sobre el costo`;
+    }
+  }
+  if (m === null) { el.textContent = '—'; el.style.color = '#6b7280'; el.style.fontWeight = ''; el.title = ''; return; }
+  // 582 · solo el porcentaje, como el markup (pedido del dueño: sin «gana RD$ …»)
+  el.textContent = `${m.toFixed(1)} %`;
+  el.title = `Margen ${m.toFixed(2)} % sobre el precio`;
   el.style.color = _colorMargen(m);
   el.style.fontWeight = '700';
+}
+/* 581 · MARKUP (sobre el costo). Sin costo, costo 0 o sin precio → null («—»). */
+function _markupDe(p) {
+  const precio = Number(p && p.price);
+  const costo  = (p && p.costo !== null && p.costo !== undefined && p.costo !== '') ? Number(p.costo) : NaN;
+  if (!isFinite(precio) || precio <= 0 || !isFinite(costo) || costo <= 0) return null;
+  return (precio - costo) / costo * 100;
 }
 
 /* 521 · AL POR MAYOR (seguridad/98). Margen al por mayor en vivo y, como
