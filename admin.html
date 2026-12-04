@@ -10,7 +10,7 @@
   <script>
     /* ── Forzar versión correcta ── */
     (function(){
-      const VER = '540';
+      const VER = '541';
       const KEY = 'cm_admin_ver';
       const stored = sessionStorage.getItem(KEY);
       if (stored !== VER) {
@@ -41,7 +41,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Playfair+Display:wght@600;700&family=Caveat:wght@600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="vendor/fontawesome-6.4.0/css/all.min.css" />
   <link rel="icon" type="image/png" href="images/logo-casamota.png?v=433" />
-  <link rel="stylesheet" href="css/admin.v33.css?v=269" />
+  <link rel="stylesheet" href="css/admin.v33.css?v=270" />
   <!-- BUILD 456 · Rediseño del panel (barra lateral, barra superior y
        dashboard). Hoja INDEPENDIENTE: se carga DESPUÉS de admin.v33.css y
        usa el prefijo `dsh-`, sin compartir una sola clase con las otras 19
@@ -1844,6 +1844,9 @@
           <span id="vpUnit" style="font-size:.82rem; color:#888; font-style:italic;"></span>
         </div>
 
+        <!-- 586 · Al por mayor: Precio 1 y Precio 2 con su markup (lo rellena viewProduct) -->
+        <div class="vp-mayor" id="vpMayor" hidden></div>
+
         <!-- Rating -->
         <div class="vp-rating" id="vpRating">—</div>
 
@@ -1963,6 +1966,10 @@
             <input type="checkbox" id="pMayorActivo" onchange="_pintarMayor()" style="width:18px;height:18px">
             Vender este producto al por mayor
           </label>
+          <!-- 586 · Unidad y costo arriba; Precio 1 y Precio 2 abajo, cada uno con su
+               markup debajo (sin margen en este cuadro, pedido del dueño 30-nov).
+               Precio 1 = el de la tienda /mayor y sus pedidos (no cambia).
+               Precio 2 = precio sugerido MÁS BAJO, solo para el panel (seguridad/124). -->
           <div class="form-row">
             <div class="form-group">
               <label for="pMayorUnidad">Unidad al por mayor</label>
@@ -1975,26 +1982,24 @@
               </datalist>
             </div>
             <div class="form-group">
-              <label for="pMayorPrecio">Precio al por mayor (RD$)</label>
-              <input type="number" class="form-input" id="pMayorPrecio" placeholder="0.00" min="0" step="0.01"
-                     oninput="_pintarMayor()" />
-            </div>
-          </div>
-          <!-- 583 · Markup al por mayor al lado del margen (igual que el normal) -->
-          <div class="form-row form-row--margen">
-            <div class="form-group">
               <label for="pMayorCosto">Costo al por mayor (RD$)</label>
               <input type="number" class="form-input" id="pMayorCosto" placeholder="0.00" min="0" step="0.01"
                      oninput="_pintarMayor()" />
               <small id="pMayorRef" style="color:#6b7280;font-size:.78rem"></small>
             </div>
+          </div>
+          <div class="form-row">
             <div class="form-group">
-              <label title="Margen = (precio − costo) ÷ precio">Margen</label>
-              <div class="form-input form-calc" id="pMayorMargen" style="background:#f7f8f7;color:#6b7280">—</div>
+              <label for="pMayorPrecio" title="El precio de la tienda al por mayor (/mayor) y de sus pedidos">Precio 1 (RD$)</label>
+              <input type="number" class="form-input" id="pMayorPrecio" placeholder="0.00" min="0" step="0.01"
+                     oninput="_pintarMayor()" />
+              <div class="mayor-mk" title="Markup = (precio − costo) ÷ costo"><span>Markup</span><b id="pMayorMarkup">—</b></div>
             </div>
             <div class="form-group">
-              <label title="Markup = (precio − costo) ÷ costo">Markup</label>
-              <div class="form-input form-calc" id="pMayorMarkup" style="background:#f7f8f7;color:#6b7280">—</div>
+              <label for="pMayorPrecio2" title="Precio sugerido más bajo para facturar a ciertos clientes. Solo se ve en el panel: la tienda al por mayor sigue con el Precio 1">Precio 2 (RD$) <small style="font-weight:500;color:#9ca3af">· solo panel</small></label>
+              <input type="number" class="form-input" id="pMayorPrecio2" placeholder="Opcional" min="0" step="0.01"
+                     oninput="_pintarMayor()" />
+              <div class="mayor-mk" title="Markup = (precio − costo) ÷ costo"><span>Markup</span><b id="pMayorMarkup2">—</b></div>
             </div>
           </div>
           <!-- 536 · Descripción al por mayor (seguridad/107). Sale en la tarjeta de
@@ -4100,7 +4105,7 @@
        cambiar sola un día cualquiera y romper los gráficos) -->
   <script src="vendor/chart-4.6.1.umd.min.js"></script>
   <!-- Auth & Roles -->
-  <script src="js/api.js?v=368"></script>
+  <script src="js/api.js?v=369"></script>
 <!-- 479 · la sesión se renueva sola mientras se usa el panel (seguridad/79) -->
 <script src="js/sesion-viva.js?v=1"></script>
   <!-- BUILD 422c · Único dueño de las claves del carrito y los favoritos.
@@ -4111,7 +4116,7 @@
   <!-- Datos de productos de la tienda -->
   <script src="js/products.js?v=300"></script>
   <!-- Lógica del admin -->
-  <script src="js/admin.v33.js?v=434"></script>
+  <script src="js/admin.v33.js?v=435"></script>
   <!-- 523 · Mayoristas: lista, alta y pedido al por mayor (seguridad/99-100) -->
   <script src="js/mayoristas-panel.js?v=1"></script>
   <!-- 553 · Contabilidad: proveedores, cuentas por pagar, recepción (seguridad/111) -->

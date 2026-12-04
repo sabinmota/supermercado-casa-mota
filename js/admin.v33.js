@@ -2211,7 +2211,7 @@ function sortProductsBy(field) {
     _prodSortDir   = 'asc';
   }
   // Actualizar íconos en los headers
-  ['name','category','price','_margen','itbis_tasa','stock'].forEach(f => {   // 477 · + ITBIS · 518 + margen
+  ['name','category','price','_margen','_markup','itbis_tasa','stock'].forEach(f => {   // 477 · + ITBIS · 518 + margen · 584 + markup
     const icon = document.getElementById(`sort-icon-${f}`);
     const th   = icon?.closest('th');
     if (!icon) return;
@@ -2425,13 +2425,27 @@ function _margenDe(p) {
 function _colorMargen(m) {
   return m === null ? '#9ca3af' : m < 0 ? '#c62828' : m < 10 ? '#b45309' : '#1a7c3e';
 }
+/* Líneas bajo el % del margen («costo RD$ …» y, si hay pérdida, el aviso).
+ * 585 · sin partir en dos renglones (nowrap) y compartidas con la celda del
+ * markup, que las lleva INVISIBLES: las dos celdas miden lo mismo y los dos
+ * porcentajes quedan a la misma altura (la tabla centra en vertical). */
+function _lineasMargen(p) {
+  const ganancia = Number(p.price) - Number(p.costo);
+  return `<br><small style="color:#888;white-space:nowrap" title="Costo">costo RD$ ${fmt$(p.costo)}</small>` +
+         (ganancia < 0 ? '<br><small style="color:#c62828;white-space:nowrap">vende con pérdida</small>' : '');
+}
 function _celdaMargen(p) {
   const m = _margenDe(p);
   if (m === null) return '<span style="color:#ccc;font-size:.78rem" title="Sin costo">—</span>';
-  const ganancia = Number(p.price) - Number(p.costo);
-  return `<span style="font-weight:700;color:${_colorMargen(m)}">${m.toFixed(1)} %</span>` +
-         `<br><small style="color:#888" title="Costo">costo RD$ ${fmt$(p.costo)}</small>` +
-         (ganancia < 0 ? '<br><small style="color:#c62828">vende con pérdida</small>' : '');
+  return `<span style="font-weight:700;color:${_colorMargen(m)}">${m.toFixed(1)} %</span>` + _lineasMargen(p);
+}
+/* 584 · Columna MARKUP de la tabla: solo el porcentaje, mismo color que el margen.
+ * 585 · alineado con el margen (mismas líneas debajo, pero invisibles). */
+function _celdaMarkup(p) {
+  const k = _markupDe(p);
+  if (k === null) return '<span style="color:#ccc;font-size:.78rem" title="Sin costo">—</span>';
+  return `<span style="font-weight:700;color:${_colorMargen(_margenDe(p))}" title="Markup ${k.toFixed(2)} % sobre el costo">${k.toFixed(1)} %</span>` +
+         `<span style="visibility:hidden" aria-hidden="true">${_lineasMargen(p)}</span>`;
 }
 // Margen en vivo en el formulario del producto (precio y costo del propio formulario).
 function _pintarMargen() {
@@ -2467,34 +2481,26 @@ function _markupDe(p) {
   return (precio - costo) / costo * 100;
 }
 
-/* 521 · AL POR MAYOR (seguridad/98). Margen al por mayor en vivo y, como
- * referencia para la multiplicación del dueño, el costo unitario del
- * programa viejo. Misma regla y colores que el margen normal. */
+/* 521 · AL POR MAYOR (seguridad/98) y, como referencia para la multiplicación
+ * del dueño, el costo unitario del programa viejo.
+ * 586 · Precio 1 y Precio 2, cada uno con su MARKUP debajo (sobre el mismo
+ * costo al por mayor). Sin margen en este cuadro (pedido del dueño 30-nov).
+ * Mismos colores que el margen: verde / ámbar (< 10 % de margen) / rojo. */
+function _pintarMarkupMayor(idEl, precio, costo) {
+  const mk = document.getElementById(idEl);
+  if (!mk) return;
+  const k = _markupDe({ price: precio, costo });
+  if (k === null) { mk.textContent = '—'; mk.style.color = '#6b7280'; mk.title = ''; return; }
+  mk.textContent = `${k.toFixed(1)} %`;
+  mk.title = `Markup ${k.toFixed(2)} % sobre el costo`;
+  mk.style.color = _colorMargen(_margenDe({ price: precio, costo }));
+}
 function _pintarMayor() {
-  const el = document.getElementById('pMayorMargen');
-  if (!el) return;
-  const precio = parseFloat(document.getElementById('pMayorPrecio')?.value);
-  const cRaw   = (document.getElementById('pMayorCosto')?.value || '').trim();
-  const m = _margenDe({ price: precio, costo: cRaw === '' ? null : parseFloat(cRaw) });
-  // 583 · solo el porcentaje (como el margen normal) + markup al por mayor al lado
-  if (m === null) { el.textContent = '—'; el.style.color = '#6b7280'; el.style.fontWeight = ''; el.title = ''; }
-  else {
-    el.textContent = `${m.toFixed(1)} %`;
-    el.title = `Margen ${m.toFixed(2)} % sobre el precio`;
-    el.style.color = _colorMargen(m);
-    el.style.fontWeight = '700';
-  }
-  const mk = document.getElementById('pMayorMarkup');
-  if (mk) {
-    const k = _markupDe({ price: precio, costo: cRaw === '' ? null : parseFloat(cRaw) });
-    if (k === null) { mk.textContent = '—'; mk.style.color = '#6b7280'; mk.style.fontWeight = ''; mk.title = ''; }
-    else {
-      mk.textContent = `${k.toFixed(1)} %`;
-      mk.title = `Markup ${k.toFixed(2)} % sobre el costo`;
-      mk.style.color = _colorMargen(m);
-      mk.style.fontWeight = '700';
-    }
-  }
+  if (!document.getElementById('pMayorBox')) return;
+  const cRaw  = (document.getElementById('pMayorCosto')?.value || '').trim();
+  const costo = cRaw === '' ? null : parseFloat(cRaw);
+  _pintarMarkupMayor('pMayorMarkup',  parseFloat(document.getElementById('pMayorPrecio')?.value),  costo);
+  _pintarMarkupMayor('pMayorMarkup2', parseFloat(document.getElementById('pMayorPrecio2')?.value), costo);
   const ref = document.getElementById('pMayorRef');
   if (ref) {
     const cu  = (document.getElementById('pCosto')?.value || '').trim();
@@ -2511,16 +2517,23 @@ function _leerBloqueMayor() {
   const unidad = (document.getElementById('pMayorUnidad')?.value || '').trim();
   const pRaw   = (document.getElementById('pMayorPrecio')?.value || '').trim();
   const cRaw   = (document.getElementById('pMayorCosto')?.value || '').trim();
+  // 586 · Precio 2 (solo panel). Si el campo no existe (admin.html viejo), no se manda.
+  const el2    = document.getElementById('pMayorPrecio2');
+  const p2Raw  = el2 ? (el2.value || '').trim() : '';
   const precio = pRaw === '' ? null : parseFloat(pRaw);
   const costo  = cRaw === '' ? null : parseFloat(cRaw);
-  if (precio !== null && (!isFinite(precio) || precio < 0)) return { error: 'El precio al por mayor debe ser un número igual o mayor que 0.', campo: 'pMayorPrecio' };
+  const precio2 = p2Raw === '' ? null : parseFloat(p2Raw);
+  if (precio !== null && (!isFinite(precio) || precio < 0)) return { error: 'El Precio 1 al por mayor debe ser un número igual o mayor que 0.', campo: 'pMayorPrecio' };
+  if (precio2 !== null && (!isFinite(precio2) || precio2 < 0)) return { error: 'El Precio 2 al por mayor debe ser un número igual o mayor que 0.', campo: 'pMayorPrecio2' };
   if (costo  !== null && (!isFinite(costo)  || costo  < 0)) return { error: 'El costo al por mayor debe ser un número igual o mayor que 0.',  campo: 'pMayorCosto' };
   if (activo && !unidad)                     return { error: 'Para vender al por mayor indique la unidad (Caja, Fardo, Saco…).', campo: 'pMayorUnidad' };
-  if (activo && !(precio > 0))               return { error: 'Para vender al por mayor ponga un precio al por mayor mayor que 0.', campo: 'pMayorPrecio' };
+  if (activo && !(precio > 0))               return { error: 'Para vender al por mayor ponga un Precio 1 mayor que 0 (es el de la tienda al por mayor).', campo: 'pMayorPrecio' };
   const r2 = n => n === null ? null : Math.round(n * 100) / 100;
-  return { datos: { activo, unidad, precio: precio === null ? '' : r2(precio), costo: costo === null ? '' : r2(costo) },
-           mayor: (!activo && !unidad && precio === null && costo === null) ? null
-                  : { activo, unidad, precio: r2(precio), costo: r2(costo) } };
+  const datos = { activo, unidad, precio: precio === null ? '' : r2(precio), costo: costo === null ? '' : r2(costo) };
+  if (el2) datos.precio2 = precio2 === null ? '' : r2(precio2);
+  return { datos,
+           mayor: (!activo && !unidad && precio === null && costo === null && precio2 === null) ? null
+                  : { activo, unidad, precio: r2(precio), costo: r2(costo), precio2: r2(precio2) } };
 }
 
 function _cargarBloqueMayor(m, desc) {
@@ -2531,15 +2544,18 @@ function _cargarBloqueMayor(m, desc) {
   document.getElementById('pMayorUnidad').value   = (m && m.unidad) || '';
   document.getElementById('pMayorPrecio').value   = (m && m.precio !== null && m.precio !== undefined) ? m.precio : '';
   document.getElementById('pMayorCosto').value    = (m && m.costo  !== null && m.costo  !== undefined) ? m.costo  : '';
+  const p2 = document.getElementById('pMayorPrecio2');   // 586
+  if (p2) p2.value = (m && m.precio2 !== null && m.precio2 !== undefined) ? m.precio2 : '';
   _pintarMayor();
 }
 
 /* ¿Cambió algo del bloque respecto a lo guardado? Evita una llamada inútil. */
 function _mayorCambio(antes, ahora) {
-  const a = antes || { activo: false, unidad: '', precio: null, costo: null };
-  const b = ahora || { activo: false, unidad: '', precio: null, costo: null };
+  const a = antes || { activo: false, unidad: '', precio: null, costo: null, precio2: null };
+  const b = ahora || { activo: false, unidad: '', precio: null, costo: null, precio2: null };
   return !!a.activo !== !!b.activo || (a.unidad || '') !== (b.unidad || '')
-      || (a.precio ?? null) !== (b.precio ?? null) || (a.costo ?? null) !== (b.costo ?? null);
+      || (a.precio ?? null) !== (b.precio ?? null) || (a.costo ?? null) !== (b.costo ?? null)
+      || (a.precio2 ?? null) !== (b.precio2 ?? null);   // 586
 }
 
 /* 477 · Columna ITBIS de la tabla de Productos (pedido del dueño, 26-sep).
@@ -2596,8 +2612,9 @@ function renderProductsTable() {
       if (_prodSortField) {
         let va = a[_prodSortField], vb = b[_prodSortField];
         // 518 · margen calculado; los que no tienen costo van al final
-        if (_prodSortField === '_margen') {
-          va = _margenDe(a); vb = _margenDe(b);
+        if (_prodSortField === '_margen' || _prodSortField === '_markup') {   // 584 · markup igual
+          const f = _prodSortField === '_margen' ? _margenDe : _markupDe;
+          va = f(a); vb = f(b);
           if (va === null && vb === null) return 0;
           if (va === null) return 1;
           if (vb === null) return -1;
@@ -2661,6 +2678,7 @@ function renderProductsTable() {
       <td><span class="td-cat">${catLabel(p.category)}</span></td>
       <td><strong>RD$ ${fmt$(p.price)}</strong>${p.originalPrice ? `<br><small style="text-decoration:line-through;color:#aaa">RD$ ${fmt$(p.originalPrice)}</small>` : ''}</td>
       <td>${_celdaMargen(p)}</td>
+      <td>${_celdaMarkup(p)}</td>
       <td>${_celdaItbis(p.itbis_tasa)}</td>
       <td><span class="${stockClass}">${p.stock}</span></td>
       <td>${p.unit ? `<span class="td-unit-pill">${p.unit}</span>` : `<span style="color:#ddd;font-size:.78rem">—</span>`}</td>
@@ -2939,6 +2957,32 @@ function viewProduct(id) {
 
   const unitEl = document.getElementById('vpUnit');
   if (unitEl) unitEl.textContent = p.unit ? `Unidad: ${p.unit}` : '';
+
+  /* 586 · Al por mayor en «Ver artículo»: Precio 1 (el de /mayor) y Precio 2
+   * (sugerido, solo panel), cada uno con su markup sobre el costo al por mayor.
+   * Sin datos al por mayor (ni Precio 1 ni Precio 2) → el bloque no sale. */
+  const vpMay = document.getElementById('vpMayor');
+  if (vpMay) {
+    const m  = p.mayor || null;
+    const p1 = m && Number(m.precio)  > 0 ? Number(m.precio)  : null;
+    const p2 = m && Number(m.precio2) > 0 ? Number(m.precio2) : null;
+    if (!p1 && !p2) { vpMay.hidden = true; vpMay.innerHTML = ''; }
+    else {
+      const c = m && m.costo !== null && m.costo !== undefined && m.costo !== '' ? Number(m.costo) : null;
+      const caja = (etq, precio, nota) => {
+        if (!precio) return `<div class="vp-mayor__precio"><small>${etq}</small><b style="color:#bbb">—</b></div>`;
+        const k = _markupDe({ price: precio, costo: c });
+        const color = _colorMargen(_margenDe({ price: precio, costo: c }));
+        return `<div class="vp-mayor__precio" title="${nota}"><small>${etq}</small><b>RD$ ${fmt$(precio)}</b>` +
+               `<em style="color:${k === null ? '#9ca3af' : color}">Markup ${k === null ? '—' : k.toFixed(1) + ' %'}</em></div>`;
+      };
+      vpMay.innerHTML =
+        `<div class="vp-mayor__tit"><i class="fas fa-boxes-stacked"></i> Al por mayor${m.unidad ? ' · ' + _escAdm(m.unidad) : ''}` +
+        `${c !== null ? ` <small>· costo RD$ ${fmt$(c)}</small>` : ''}${m.activo ? '' : ' <small>· no está en la tienda al por mayor</small>'}</div>` +
+        `<div class="vp-mayor__fila">${caja('Precio 1', p1, 'El de la tienda al por mayor')}${caja('Precio 2 · solo panel', p2, 'Precio sugerido más bajo')}</div>`;
+      vpMay.hidden = false;
+    }
+  }
 
   const ratingEl = document.getElementById('vpRating');
   if (ratingEl) ratingEl.innerHTML = `<span class="vp-stars">${renderStars(Number(p.rating)||0)}</span>`;

@@ -722,6 +722,21 @@ input, select, textarea { font-family: var(--font); }
 /* 581 · Costo | Margen | Markup: el margen ya no ocupa media fila */
 .form-row.form-row--margen { grid-template-columns: 1fr .62fr .62fr; }   /* 582 · margen y markup del mismo ancho */
 .form-calc { font-size: .88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 586 · Markup bajo cada precio al por mayor (Precio 1 y Precio 2) */
+.mayor-mk { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  background: #f7f8f7; border: 1px solid #e5e7eb; border-radius: 8px; padding: 6px 10px; font-size: .82rem; }
+.mayor-mk span { color: #6b7280; font-weight: 600; }
+.mayor-mk b { color: #6b7280; font-weight: 700; white-space: nowrap; }
+/* 586 · «Ver artículo»: bloque al por mayor */
+.vp-mayor { border: 1.5px solid #f57c00; border-radius: 10px; padding: 8px 12px; margin: 4px 0 2px; }
+.vp-mayor[hidden] { display: none; }
+.vp-mayor__tit { font-size: .8rem; font-weight: 700; color: #1a7c3e; margin-bottom: 6px; }
+.vp-mayor__tit small { color: #888; font-weight: 500; }
+.vp-mayor__fila { display: flex; gap: 10px; flex-wrap: wrap; }
+.vp-mayor__precio { flex: 1 1 140px; background: #f7f8f7; border-radius: 8px; padding: 6px 10px; }
+.vp-mayor__precio small { display: block; font-size: .72rem; color: #6b7280; font-weight: 600; }
+.vp-mayor__precio b { font-size: .98rem; color: #1f2937; }
+.vp-mayor__precio em { display: block; font-style: normal; font-size: .78rem; font-weight: 700; }
 .req { color: var(--red); }
 
 /* ============================================================

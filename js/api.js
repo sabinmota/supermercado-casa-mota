@@ -548,6 +548,7 @@ const _ERRORES_PRODUCTO = {
   MAYOR_COSTO_INVALIDO:  'El costo al por mayor debe ser un número igual o mayor que 0.',
   MAYOR_UNIDAD_LARGA:    'La unidad al por mayor admite como máximo 30 caracteres.',
   MAYOR_DESC_LARGA:      'La descripción al por mayor admite como máximo 500 caracteres.',   // 107
+  MAYOR_PRECIO2_INVALIDO: 'El Precio 2 al por mayor debe ser un número igual o mayor que 0.',   // 124
 };
 
 /* BUILD 419 · Mensajes de `admin_ajustar_puntos`. Hereda los de sesión porque
@@ -922,7 +923,10 @@ const DB = {
    * precio y costo al por mayor que el dueño pone A MANO. La sincronización
    * no los toca. Mismo esquema que leerCostos: por páginas de 1.000 y, si
    * falla (SQL 98 sin ejecutar, sesión caducada…), {} sin romper el panel.
-   * Devuelve { idProducto: { activo, unidad, precio, costo } }. */
+   * Devuelve { idProducto: { activo, unidad, precio, costo, precio2 } }.
+   * 586 · precio2 = «Precio 2» sugerido, solo panel (seguridad/124). Se lee
+   * con su propia función; si el SQL 124 aún no está, precio2 queda null y
+   * todo lo demás funciona igual. */
   async leerMayor() {
     const vale = _valeAdmin();
     if (!vale) return {};
@@ -945,19 +949,45 @@ const DB = {
           if (!f || f.producto_id == null) return;
           mapa[String(f.producto_id)] = {
             activo: f.activo === true, unidad: f.unidad || '',
-            precio: num(f.precio), costo: num(f.costo),
+            precio: num(f.precio), costo: num(f.costo), precio2: null,
           };
         });
         desde += filas.length;
       }
-      return mapa;
     } catch (e) {
       console.warn('[al por mayor] no se pudo leer:', e.message || e);
       return mapa;
     }
+    // 586 · Precio 2 (aparte: si falla, el resto ya está leído)
+    try {
+      let desde = 0;
+      for (let vuelta = 0; vuelta < 100; vuelta++) {
+        const res = await fetch(
+          `${_SB_URL}/rpc/admin_leer_mayor_precio2?order=producto_id.asc&limit=1000&offset=${desde}`,
+          { method: 'POST', headers: _SB_HEADERS, body: JSON.stringify({ p_vale: vale }) }
+        );
+        if (!res.ok) {
+          const texto = await res.text();
+          throw new Error(`HTTP ${res.status}: ${texto.slice(0, 200)}`);
+        }
+        const filas = await res.json();
+        if (!Array.isArray(filas) || filas.length === 0) break;
+        filas.forEach(f => {
+          if (!f || f.producto_id == null) return;
+          const m = mapa[String(f.producto_id)];
+          if (m) m.precio2 = num(f.precio2);
+          else mapa[String(f.producto_id)] = { activo: false, unidad: '', precio: null, costo: null, precio2: num(f.precio2) };
+        });
+        desde += filas.length;
+      }
+    } catch (e) {
+      console.warn('[al por mayor] no se pudo leer el Precio 2 (¿falta el SQL 124?):', e.message || e);
+    }
+    return mapa;
   },
 
-  /* datos = { activo, unidad, precio, costo } · precio/costo '' = sin dato.
+  /* datos = { activo, unidad, precio, costo[, precio2] } · '' = sin dato.
+   * 586 · sin la clave precio2 la base CONSERVA el Precio 2 guardado.
    * Todo vacío y activo=false → la base borra la fila. */
   async guardarMayor(id, datos) {
     return _rpcStaff('admin_guardar_mayor', {
