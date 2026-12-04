@@ -10,7 +10,7 @@
   <script>
     /* ── Forzar versión correcta ── */
     (function(){
-      const VER = '538';
+      const VER = '540';
       const KEY = 'cm_admin_ver';
       const stored = sessionStorage.getItem(KEY);
       if (stored !== VER) {
@@ -699,6 +699,10 @@
                 <!-- 518 · margen (precio − costo) / precio · seguridad/97 -->
                 <th class="th-sortable" onclick="sortProductsBy('_margen')" title="Ordenar por margen">
                   Margen <span class="sort-icon" id="sort-icon-_margen">⇅</span>
+                </th>
+                <!-- 584 · markup (precio − costo) / costo, al lado del margen (pedido del dueño) -->
+                <th class="th-sortable" onclick="sortProductsBy('_markup')" title="Ordenar por markup">
+                  Markup <span class="sort-icon" id="sort-icon-_markup">⇅</span>
                 </th>
                 <th class="th-sortable" onclick="sortProductsBy('itbis_tasa')" title="Ordenar por ITBIS">
                   ITBIS <span class="sort-icon" id="sort-icon-itbis_tasa">⇅</span>
@@ -4107,7 +4111,7 @@
   <!-- Datos de productos de la tienda -->
   <script src="js/products.js?v=300"></script>
   <!-- Lógica del admin -->
-  <script src="js/admin.v33.js?v=432"></script>
+  <script src="js/admin.v33.js?v=434"></script>
   <!-- 523 · Mayoristas: lista, alta y pedido al por mayor (seguridad/99-100) -->
   <script src="js/mayoristas-panel.js?v=1"></script>
   <!-- 553 · Contabilidad: proveedores, cuentas por pagar, recepción (seguridad/111) -->
