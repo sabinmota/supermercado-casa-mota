@@ -10,7 +10,7 @@
   <script>
     /* ── Forzar versión correcta ── */
     (function(){
-      const VER = '541';
+      const VER = '543';
       const KEY = 'cm_admin_ver';
       const stored = sessionStorage.getItem(KEY);
       if (stored !== VER) {
@@ -2835,7 +2835,7 @@
           </div>
           <div class="form-group">
             <label for="ctProvCorreo">Correo electrónico</label>
-            <input type="email" class="form-input" id="ctProvCorreo" maxlength="120" placeholder="ventas@proveedor.com" autocomplete="off" />
+            <input type="email" class="form-input" id="ctProvCorreo" maxlength="120" placeholder="@proveedor.com.do" autocomplete="off" />
           </div>
         </div>
         <div class="form-group">
@@ -4120,7 +4120,7 @@
   <!-- 523 · Mayoristas: lista, alta y pedido al por mayor (seguridad/99-100) -->
   <script src="js/mayoristas-panel.js?v=1"></script>
   <!-- 553 · Contabilidad: proveedores, cuentas por pagar, recepción (seguridad/111) -->
-  <script src="js/conta.js?v=31"></script>
+  <script src="js/conta.js?v=32"></script>
   <!-- Vigilancia de pedidos: auto-refresco cada 30 s + aviso sonoro -->
   <script src="js/pedidos-vigilancia.js?v=9"></script>
   <!-- Módulos extras: Reportes, Cupones, Notificaciones, PDF -->

@@ -2323,7 +2323,7 @@
   }
 
   /* Reduce la foto en el navegador (lado mayor 1.800 px, JPEG) para que
-   * viaje rápido y quepa en el límite de Groq (4 MB en base64). */
+   * viaje rápido y quepa en el límite del lector (4 MB en base64). */
   async function prepararFoto(file) {
     if (!file || !/^image\//.test(file.type || 'image/')) throw new Error('El archivo no es una foto ni un PDF.');
     const url = URL.createObjectURL(file);
@@ -2418,7 +2418,7 @@
     }
   }
 
-  /* Cuenta atrás visible antes de reintentar solo (límite por minuto de Groq). */
+  /* Cuenta atrás visible antes de reintentar solo (la IA está ocupada). */
   async function esperarIa(seg, motivo) {
     for (let s = seg; s > 0; s--) {
       if (S.iaCancelar) throw new Error('CANCELADO');
@@ -2427,13 +2427,13 @@
     }
   }
 
-  /* Lee UNA página. Si Groq está ocupado (límite por minuto) espera lo que
-   * pide y reintenta sola; el límite DIARIO no se reintenta. */
+  /* Lee UNA página. Si DeepSeek está ocupado espera lo que pide el lector y
+   * reintenta sola (588: el lector solo usa DeepSeek). */
   async function leerPagina(src, pagina, de) {
     const txt = de > 1 ? ` (página ${pagina} de ${de})` : '';
     for (let intento = 0; ; intento++) {
       if (S.iaCancelar) throw new Error('CANCELADO');
-      iaEstado(`<i class="fas fa-spinner fa-spin"></i> La IA está leyendo la factura${txt}… (puede tardar unos segundos)`, 'info');
+      iaEstado(`<i class="fas fa-spinner fa-spin"></i> DeepSeek está leyendo la factura${txt}… (puede tardar hasta un minuto)`, 'info');
       let res, j = null;
       try {
         res = await fetch('/api/factura-ia', {
@@ -2451,7 +2451,7 @@
       if ((res.status === 404 || res.status === 405) && !(j && j.error)) {
         throw new Error(`El lector de facturas no está publicado todavía (${res.status}): falta subir functions/api/factura-ia.js.`);
       }
-      if (res.ok && j && j.ok) {   // 577 · qué modelo leyó la página y si DeepSeek falló
+      if (res.ok && j && j.ok) {   // 577 · qué modelo leyó la página · 588 aviso si la respuesta se cortó
         const fa = j.factura || {};
         fa._modelo = String(j.modelo || '').slice(0, 80);
         fa._avisoModelo = String(j.aviso_modelo || '').slice(0, 300);
@@ -2459,7 +2459,7 @@
       }
       if (res.status === 429 && !(j && j.diario) && intento < MAX_REINTENTOS) {
         const seg = Math.min(120, Math.max(1, Number(j && j.espera) || Number(res.headers.get('Retry-After')) || 15));
-        await esperarIa(seg, `La IA está ocupada (límite por minuto de Groq)${txt}.`);
+        await esperarIa(seg, `DeepSeek está ocupado${txt}.`);
         continue;
       }
       throw new Error((j && j.error) || `El lector de facturas no respondió (${res.status}).`);

@@ -4,79 +4,52 @@
  * Ruta: POST /api/factura-ia · 553 · SOLO Super Admin y Administrador
  *
  * El panel (js/conta.js, «Recepción de mercancía») manda la FOTO de una
- * factura de proveedor; aquí se pasa a un modelo de Groq que lee imágenes y se
- * devuelven las líneas (código, descripción, cantidad, costo) para que el
- * empleado las REVISE y corrija antes de confirmar.
+ * factura de proveedor (o una página de un PDF, ya convertida en imagen por el
+ * navegador); aquí se pasa a DeepSeek y se devuelven las líneas (código,
+ * descripción, cantidad, costo) para que el empleado las REVISE y corrija
+ * antes de confirmar.
  *
  * 🔴 LA FOTO NO SE GUARDA EN NINGÚN SITIO (decisión del dueño): se recibe, se
- *    reenvía a Groq en la misma petición y se olvida. No se escribe en la base,
- *    ni en un almacén de archivos, ni en el registro (console) del servidor.
+ *    reenvía a DeepSeek en la misma petición y se olvida. No se escribe en la
+ *    base, ni en un almacén de archivos, ni en el registro (console) del servidor.
  *
- * CONFIGURACIÓN (la misma clave que Maya, sin variables nuevas):
- *   · GROQ_API_KEY ya está en Cloudflare (functions/api/chat.js).
- *   · 553b · La cuenta de Groq del dueño NO ofrece Llama 4 Scout (captura del
- *     20-nov: su lista de «Base Models» es orpheus ×2, llama-prompt-guard ×2,
- *     gpt-oss-120b, gpt-oss-20b, gpt-oss-safeguard-20b, qwen/qwen3.8-27b y
- *     whisper ×2). El ÚNICO candidato a leer fotos es `qwen/qwen3.8-27b`; los
- *     demás son de chat, de seguridad o de audio. Hay que MARCARLO en
- *     Allowed Models en los DOS niveles (organización Y proyecto: el permiso
- *     efectivo es la intersección, ver js/ia-modelos.js).
- *   · No se ha podido comprobar desde aquí que ese modelo acepte imágenes en
- *     Groq. Por eso se prueba una LISTA en orden: si uno está bloqueado o no
- *     admite imágenes, se pasa al siguiente, y si ninguno sirve se dice cuál
- *     falló y por qué (el empleado sigue pudiendo meter las líneas a mano).
- *   · Opcional: GROQ_VISION_MODEL pone primero otro modelo de la lista.
- *   · 577 · DEEPSEEK (pedido del dueño 30-nov): si en Cloudflare existe la
- *     variable secreta DEEPSEEK_API_KEY, se intenta PRIMERO DeepSeek y Groq
- *     queda de respaldo. DEEPSEEK_MODEL = nombre exacto del modelo (el que
- *     diga la consola de DeepSeek; si falta se usa «deepseek-chat»).
- *     DEEPSEEK_BASE_URL opcional (por defecto https://api.deepseek.com).
- *     Si DeepSeek falla (clave, saldo, modelo sin imágenes, caído, respuesta
- *     ilegible) se lee con Groq y el panel avisa del motivo. Un fallo «de
- *     configuración» lo aparta 30 min para no gastar una llamada cada vez.
- *     🔴 La clave NUNCA va en un archivo del repositorio (.env): se publicaría.
+ * 588 · SOLO DEEPSEEK (decisión del dueño 30-nov): Groq / qwen3.8 leía las
+ *   facturas con muchos errores y YA NO SE USA en el lector, ni como respaldo.
+ *   Si DeepSeek falla, el panel lo dice claro y se puede reintentar o meter las
+ *   líneas a mano. (Maya, el chat del panel, sigue usando su GROQ_API_KEY en
+ *   functions/api/chat.js: eso no se toca.)
  *
- * QUIÉN PUEDE USARLO (antes de gastar nada en Groq):
+ * CONFIGURACIÓN · Cloudflare Pages → Settings → Variables and Secrets:
+ *   · DEEPSEEK_API_KEY  (secreto, OBLIGATORIA)
+ *   · DEEPSEEK_MODEL    nombre exacto del modelo (si falta: «deepseek-chat»)
+ *   · DEEPSEEK_BASE_URL opcional (por defecto https://api.deepseek.com)
+ *   🔴 La clave NUNCA va en un archivo del repositorio (.env): se publicaría.
+ *
+ * RESPUESTA ILEGIBLE (captura del dueño 30-nov, Casa Hnos. Jerez: «DeepSeek no
+ *   pudo leer la factura (no devolvió las líneas en formato legible)»). El modo
+ *   JSON de DeepSeek a veces devuelve el contenido vacío, y una factura larga
+ *   puede cortar la respuesta. Ahora: (1) se intenta con modo JSON; (2) si no
+ *   se puede leer, se repite UNA vez sin modo JSON; (3) el JSON se saca aunque
+ *   venga con texto alrededor o comas sobrantes; (4) si la respuesta se cortó,
+ *   se aprovechan las líneas completas y se avisa de que pueden faltar.
+ *
+ * QUIÉN PUEDE USARLO (antes de gastar nada en DeepSeek):
  *   Se pregunta a la base `conta_avisos(vale)` (seguridad/111). Esa función
  *   pasa por `_conta_sesion`, que exige vale vivo + empleado activo + rol
  *   superadmin/admin (en el vale Y en `staff`). Así no hace falta otro SQL y
  *   la regla es LA MISMA que la del resto de Contabilidad.
  *     200 → adelante · SIN_PERMISO_CONTABILIDAD → 403 · SESION_* → 401 ·
- *     base caída o sin respuesta → 503 (nunca se llama a Groq sin confirmar).
+ *     base caída o sin respuesta → 503 (nunca se llama a DeepSeek sin confirmar).
  */
-
-const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
 /* Supabase: la MISMA dirección y clave pública que js/api.js y chat.js. */
 const SB_URL  = 'https://lpnkdlfejsesxozowlda.supabase.co/rest/v1';
 const SB_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxwbmtkbGZlanNlc3hvem93bGRhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA5MTk2MTQsImV4cCI6MjA5NjQ5NTYxNH0.Q_n9DA1RaruL5oSVPJjbu4GX-wm_8s4UZM1HMw8IaBo';
 
-/* Modelos que se intentan, EN ESTE ORDEN. El primero es el único que la cuenta
- * del dueño ofrece hoy; los Llama 4 quedan detrás por si Groq los habilita. */
-const MODELOS_VISION = [
-  'qwen/qwen3.8-27b',
-  'meta-llama/llama-4-scout-17b-16e-instruct',
-  'meta-llama/llama-4-maverick-17b-128e-instruct',
-];
-
-/* El modelo que funcionó la última vez se prueba primero (memoria de esta
- * copia del servidor, 30 min). Así no se gasta una llamada fallida cada vez. */
-let _modeloBueno = { nombre: '', hasta: 0 };
-const MODELO_BUENO_MS = 30 * 60_000;
-
-function ordenModelos(env, ahora = Date.now()) {
-  if (!env.GROQ_API_KEY) return [];
-  const lista = MODELOS_VISION.slice();
-  const subir = m => { const i = lista.indexOf(m); if (i > 0) { lista.splice(i, 1); lista.unshift(m); } };
-  if (MODELOS_VISION.includes(env.GROQ_VISION_MODEL)) subir(env.GROQ_VISION_MODEL);
-  if (_modeloBueno.nombre && _modeloBueno.hasta > ahora) subir(_modeloBueno.nombre);
-  return lista;
-}
-
-/* 577 · DeepSeek (opcional, primero si hay clave). */
-let _deepseekMalo = { motivo: '', hasta: 0 };
-const DEEPSEEK_MALO_MS = 30 * 60_000;
+/* 588 · DeepSeek es el ÚNICO lector. */
 const DEEPSEEK_TIMEOUT_MS = 90_000;
+const DEEPSEEK_MAX_TOKENS = 8192;
+const DEEPSEEK_ESPERA_S   = 20;   // ocupado / saturado → el panel reintenta solo tras esta espera
 function modeloDeepseek(env) {
   const m = String(env.DEEPSEEK_MODEL || '').trim();
   return /^[A-Za-z0-9._:\/-]{2,80}$/.test(m) ? m : 'deepseek-chat';
@@ -86,24 +59,15 @@ function urlDeepseek(env) {
   const base = /^https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9._\/-]*)?$/.test(b) ? b : 'https://api.deepseek.com';
   return base + '/chat/completions';
 }
-/* Lista completa de candidatos: { prov: 'deepseek'|'groq', modelo } */
-function candidatos(env, ahora = Date.now()) {
-  const c = [];
-  if (env.DEEPSEEK_API_KEY && !(_deepseekMalo.hasta > ahora)) c.push({ prov: 'deepseek', modelo: modeloDeepseek(env) });
-  ordenModelos(env, ahora).forEach(m => c.push({ prov: 'groq', modelo: m }));
-  return c;
-}
-const nombreProv = p => p === 'deepseek' ? 'DeepSeek' : 'Groq';
 
 /* La foto llega ya reducida por el navegador (≈1.800 px, JPEG, < 3,8 MB en
- * base64). Groq admite como máximo 4 MB de imagen en base64. */
+ * base64): viaja rápido y no se gastan tokens de más. */
 const MAX_BODY_BYTES  = 4_500_000;
 const MAX_IMAGEN_CHARS = 4_000_000;
 const MAX_LINEAS = 300;
 
 const VALE_MIN_LARGO  = 32;
 const VALE_TIMEOUT_MS = 6_000;
-const GROQ_TIMEOUT_MS = 55_000;
 
 const json = (obj, status = 200, extra = {}) =>
   new Response(JSON.stringify(obj), {
@@ -542,36 +506,78 @@ function limpiar(obj) {
   };
 }
 
+/* Saca el objeto JSON de la respuesta de la IA. Devuelve { obj, cortada } o null.
+ * 588 · Más tolerante (DeepSeek a veces añade texto, comas sobrantes o se corta):
+ *   1) quita <think>…</think> y las vallas ```json;
+ *   2) prueba el texto entero, y si no, desde la primera «{» hasta la última «}»
+ *      (también sin comas sobrantes antes de «]» o «}»);
+ *   3) si la respuesta se CORTÓ sin cerrar, recupera las líneas completas
+ *      (cortada = true: el servidor avisa de que pueden faltar las últimas). */
 function sacarJson(texto) {
-  /* Los modelos que «razonan» (Qwen) pueden escribir antes <think>…</think>. */
   const t = String(texto || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/```(?:json)?/gi, '').trim();
-  try { return JSON.parse(t); } catch { /* sigue */ }
+  if (!t) return null;
+  const probar = s => {
+    try { const o = JSON.parse(s); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; }
+    catch { return null; }
+  };
+  const sinComas = s => s.replace(/,\s*([\]}])/g, '$1');
+  let o = probar(t);
+  if (o) return { obj: o, cortada: false };
   const a = t.indexOf('{'), b = t.lastIndexOf('}');
-  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch { /* nada */ } }
+  if (a >= 0 && b > a) {
+    const s = t.slice(a, b + 1);
+    o = probar(s) || probar(sinComas(s));
+    if (o) return { obj: o, cortada: false };
+  }
+  if (a >= 0) {
+    o = repararCortado(t.slice(a));
+    if (o) return { obj: o, cortada: true };
+  }
   return null;
 }
 
-/* 559 · ¿Cuántos segundos pide Groq esperar? (cabecera retry-after o el texto
- * "Please try again in 1m2.5s"). Se redondea hacia arriba. */
-function esperaGroq(res, msg) {
-  const h = Number(res.headers.get('retry-after'));
-  if (isFinite(h) && h > 0) return Math.ceil(h);
-  const m = /try again in\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:([\d.]+)s)?/i.exec(msg || '');
-  if (m && (m[1] || m[2] || m[3])) {
-    return Math.max(1, Math.ceil((Number(m[1] || 0) * 3600) + (Number(m[2] || 0) * 60) + Number(m[3] || 0)));
+/* 588 · Respuesta cortada (factura larga): se cierra en el último objeto o
+ * lista COMPLETO y se añaden los cierres que faltan. Solo vale si quedan
+ * líneas de productos. Nunca inventa datos: lo incompleto se descarta. */
+function repararCortado(s) {
+  const pila = [], cortes = [];
+  let enStr = false, esc = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (enStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') enStr = false;
+      continue;
+    }
+    if (ch === '"') enStr = true;
+    else if (ch === '{' || ch === '[') pila.push(ch);
+    else if (ch === '}' || ch === ']') {
+      pila.pop();
+      if (pila.length) cortes.push({ i: i + 1, pila: pila.slice() });
+    }
   }
-  return 0;
+  for (let k = cortes.length - 1, n = 0; k >= 0 && n < 300; k--, n++) {
+    const c = cortes[k];
+    const cierre = c.pila.slice().reverse().map(x => (x === '{' ? '}' : ']')).join('');
+    const cand = (s.slice(0, c.i) + cierre).replace(/,\s*([\]}])/g, '$1');
+    try {
+      const o = JSON.parse(cand);
+      const ls = o && (Array.isArray(o.lineas) ? o.lineas : o.items);
+      if (Array.isArray(ls) && ls.length) return o;
+    } catch { /* probar un corte anterior */ }
+  }
+  return null;
 }
 
-async function llamarIa(env, cand, imagen, conExtras, aviso) {
-  const ds = cand.prov === 'deepseek';
-  const modelo = cand.modelo;
+/* 588 · Una llamada a DeepSeek (modoJson = pedir respuesta en modo JSON). */
+async function llamarDeepseek(env, imagen, aviso, modoJson) {
   const cuerpo = {
-    model: modelo,
+    model: modeloDeepseek(env),
     temperature: 0,
-    ...(ds ? { max_tokens: 8192 } : { max_completion_tokens: 8192 }),
+    max_tokens: DEEPSEEK_MAX_TOKENS,
     messages: [{
       role: 'user',
       content: [
@@ -580,30 +586,25 @@ async function llamarIa(env, cand, imagen, conExtras, aviso) {
       ],
     }],
   };
-  if (conExtras) {
-    cuerpo.response_format = { type: 'json_object' };
-    /* Qwen razona: que no devuelva el razonamiento, solo la respuesta. */
-    if (!ds && /qwen/i.test(modelo)) cuerpo.reasoning_format = 'hidden';
-  }
-  return fetch(ds ? urlDeepseek(env) : GROQ_URL, {
+  if (modoJson) cuerpo.response_format = { type: 'json_object' };
+  return fetch(urlDeepseek(env), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ds ? env.DEEPSEEK_API_KEY : env.GROQ_API_KEY}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.DEEPSEEK_API_KEY}` },
     body: JSON.stringify(cuerpo),
-    signal: AbortSignal.timeout(ds ? DEEPSEEK_TIMEOUT_MS : GROQ_TIMEOUT_MS),
+    signal: AbortSignal.timeout(DEEPSEEK_TIMEOUT_MS),
   });
 }
 
-/** GET /api/factura-ia — salud: solo dice si está configurado. */
+/** GET /api/factura-ia — salud: solo dice si está configurado (nunca la clave). */
 export function onRequestGet(context) {
   const env = context.env || {};
+  const hay = Boolean(env.DEEPSEEK_API_KEY);
   return json({
     ok: true,
     servicio: 'lector-facturas-casamota',
-    configurado: Boolean(env.GROQ_API_KEY || env.DEEPSEEK_API_KEY),
-    deepseek: env.DEEPSEEK_API_KEY
-      ? { modelo: modeloDeepseek(env), apartado: _deepseekMalo.hasta > Date.now() ? _deepseekMalo.motivo : '' }
-      : null,
-    modelos: candidatos(env).map(c => `${nombreProv(c.prov)} · ${c.modelo}`),
+    lector: 'DeepSeek',
+    configurado: hay,
+    modelos: hay ? [`DeepSeek · ${modeloDeepseek(env)}`] : [],
   });
 }
 
@@ -611,8 +612,8 @@ export function onRequestGet(context) {
 export async function onRequestPost(context) {
   const { request, env } = context;
 
-  if (!env || !(env.GROQ_API_KEY || env.DEEPSEEK_API_KEY)) {
-    return json({ ok: false, error: 'Falta GROQ_API_KEY o DEEPSEEK_API_KEY en Cloudflare.' }, 500);
+  if (!env || !env.DEEPSEEK_API_KEY) {
+    return json({ ok: false, error: 'Falta DEEPSEEK_API_KEY en Cloudflare (Settings → Variables and Secrets). El lector de facturas solo usa DeepSeek.' }, 500);
   }
 
   const origin = request.headers.get('Origin');
@@ -661,146 +662,72 @@ export async function onRequestPost(context) {
       (pagina < de ? ' Probablemente no tiene el bloque de totales: si no lo ves, pon null en subtotal, descuento, itbis y total.' : ' Es la última: el bloque de totales suele estar al pie.')
     : '';
 
-  /* Se prueba cada modelo en orden. Se pasa al siguiente SOLO si este está
-   * bloqueado/no existe en la cuenta o no admite imágenes; cualquier otro
-   * error (cupo, clave, foto grande) se devuelve tal cual. */
-  const fallos = [];
-  let avisoModelo = '';
-  const lista = candidatos(env);
-  for (let k = 0; k < lista.length; k++) {
-    const cand = lista[k], modelo = cand.modelo;
-    const r = await probarModelo(env, cand, imagen, aviso);
-    if (r.ok) {
-      if (cand.prov === 'groq') _modeloBueno = { nombre: modelo, hasta: Date.now() + MODELO_BUENO_MS };
-      return json({ ok: true, modelo: `${nombreProv(cand.prov)} · ${modelo}`, aviso_modelo: avisoModelo, factura: limpiar(r.crudo) });
+  /* 588 · Solo DeepSeek. Si falla, se dice claro por qué (sin pasar a otra IA). */
+  const r = await probarDeepseek(env, imagen, aviso);
+  if (!r.ok) {
+    const extra = r.espera ? { 'Retry-After': String(r.espera) } : {};
+    return json({ ok: false, error: r.error, espera: r.espera || 0 }, r.status || 502, extra);
+  }
+  const factura = limpiar(r.crudo);
+  const avisoModelo = r.cortada
+    ? `La respuesta de DeepSeek se cortó: se aprovecharon ${factura.lineas.length} líneas completas y pueden faltar las últimas. Compáralas con la foto (si faltan, sube la factura en dos fotos).`
+    : '';
+  return json({ ok: true, modelo: `DeepSeek · ${modeloDeepseek(env)}`, aviso_modelo: avisoModelo, factura });
+}
+
+/* 588 · Una lectura con DeepSeek. Devuelve
+ *   { ok: true, crudo, cortada }           → leyó la factura
+ *   { ok: false, status, error, espera? }  → no pudo: mensaje claro para el panel
+ * Respuesta ilegible o vacía en modo JSON → se repite UNA vez sin modo JSON.
+ * Ocupado (429/503) → status 429 + espera: el panel reintenta solo. */
+async function probarDeepseek(env, imagen, aviso) {
+  const modelo = modeloDeepseek(env);
+  let motivo = '';
+  for (const modoJson of [true, false]) {
+    let res;
+    try {
+      res = await llamarDeepseek(env, imagen, aviso, modoJson);
+    } catch (e) {
+      const tarde = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
+      return { ok: false, status: 504,
+        error: tarde ? 'DeepSeek tardó demasiado (más de 90 s). Prueba otra vez o con una foto más clara.' : 'No se pudo contactar con DeepSeek. Revisa la conexión y prueba otra vez.' };
     }
-    /* 577 · DeepSeek falla por lo que sea → se lee con Groq (si hay) y se avisa. */
-    if (cand.prov === 'deepseek') {
-      const motivo = r.motivo || r.error || 'error desconocido';
-      if (r.config) _deepseekMalo = { motivo, hasta: Date.now() + DEEPSEEK_MALO_MS };
-      if (k < lista.length - 1) {
-        avisoModelo = `DeepSeek no pudo leer la factura (${motivo}); se leyó con Groq.`;
-        fallos.push(`DeepSeek ${modelo}: ${motivo}`);
+    if (!res.ok) {
+      const t = await res.text().catch(() => '');
+      let msg = '';
+      try { msg = (JSON.parse(t).error || {}).message || ''; } catch { msg = t.slice(0, 160); }
+      msg = String(msg).slice(0, 160);
+      // el modelo no acepta el modo JSON → se prueba sin él
+      if (modoJson && (res.status === 400 || res.status === 422) && /response_format|json/i.test(msg) && !/image/i.test(msg)) {
+        motivo = 'no acepta el modo JSON';
         continue;
       }
-      return json({ ok: false, error: `DeepSeek no pudo leer la factura: ${motivo}` }, r.status || 502);
-    }
-    if (!r.siguiente) {
-      const extra = r.espera ? { 'Retry-After': String(r.espera) } : {};
-      return json({ ok: false, error: r.error, espera: r.espera || 0, diario: !!r.diario }, r.status, extra);
-    }
-    if (_modeloBueno.nombre === modelo) _modeloBueno = { nombre: '', hasta: 0 };
-    fallos.push(`${modelo}: ${r.motivo}`);
-  }
-
-  return json({
-    ok: false,
-    error: 'Ningún modelo configurado puede leer fotos ahora mismo (' + fallos.join(' · ') + '). ' +
-           'Marca qwen/qwen3.8-27b en console.groq.com → Allowed Models (organización y proyecto). ' +
-           'Mientras tanto puedes meter las líneas a mano.',
-    fallos,
-  }, 502);
-}
-
-/* Una lectura con un modelo. Devuelve
- *   { ok: true, crudo }                       → leyó la factura
- *   { ok: false, siguiente: true, motivo }    → este modelo no sirve, probar otro
- *   { ok: false, siguiente: false, status, error } → parar y avisar */
-async function probarModelo(env, cand, imagen, aviso) {
-  if (cand.prov === 'deepseek') return probarDeepseek(env, cand, imagen, aviso);
-  const modelo = cand.modelo;
-  let res;
-  try {
-    res = await llamarIa(env, cand, imagen, true, aviso);
-    /* Si el modelo no acepta el modo JSON o el formato de razonamiento, se
-     * repite sin esos extras (el texto se limpia igual). Solo un reintento. */
-    if (res.status === 400) {
-      const t = await res.clone().text().catch(() => '');
-      if (/response_format|reasoning_format|json/i.test(t)) res = await llamarIa(env, cand, imagen, false, aviso);
-    }
-  } catch (e) {
-    const tarde = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
-    return { ok: false, siguiente: false, status: 502,
-      error: tarde ? 'La IA tardó demasiado. Prueba con una foto más pequeña o más clara.' : 'No se pudo contactar con la IA.' };
-  }
-
-  if (!res.ok) {
-    const t = await res.text().catch(() => '');
-    let msg = '';
-    try { msg = (JSON.parse(t).error || {}).message || ''; } catch { msg = t.slice(0, 200); }
-    if (res.status === 401) return { ok: false, siguiente: false, status: 502, error: 'La clave de Groq no es válida.' };
-    /* 559 · 429 = límite de Groq. El de POR MINUTO se pasa solo: se devuelve
-     * cuánto esperar y el panel reintenta solo con una cuenta atrás. El de
-     * POR DÍA no se pasa reintentando: se dice claro. */
-    if (res.status === 429) {
-      if (/per day|\(TPD\)|\(RPD\)/i.test(msg)) {
-        return { ok: false, siguiente: false, status: 429, diario: true,
-          error: 'Se acabó el cupo de HOY de la IA en Groq (límite diario). Vuelve a intentarlo mañana o mete las líneas a mano.' };
+      if (res.status === 401) return { ok: false, status: 502, error: 'La clave de DeepSeek (DEEPSEEK_API_KEY) no es válida: revísala en Cloudflare.' };
+      if (res.status === 402) return { ok: false, status: 502, error: 'La cuenta de DeepSeek no tiene saldo: recárgala en platform.deepseek.com y vuelve a intentarlo.' };
+      if (res.status === 429 || res.status === 503) {
+        return { ok: false, status: 429, espera: DEEPSEEK_ESPERA_S,
+          error: `DeepSeek está ocupado. Se vuelve a intentar en ${DEEPSEEK_ESPERA_S} s.` };
       }
-      const espera = Math.min(120, esperaGroq(res, msg) || 15);
-      return { ok: false, siguiente: false, status: 429, espera,
-        error: `La IA está ocupada (límite por minuto de Groq). Se puede volver a intentar en ${espera} s.` };
+      if (res.status === 413) return { ok: false, status: 413, error: 'La foto es demasiado grande para DeepSeek.' };
+      if (/(image|vision|multimodal|image_url|unknown variant|content.*(type|part))/i.test(msg)) {
+        return { ok: false, status: 502, error: `El modelo «${modelo}» de DeepSeek no admite imágenes: pon en DEEPSEEK_MODEL (Cloudflare) uno que lea fotos.` };
+      }
+      if (res.status === 404 || (/model/i.test(msg) && /(not exist|not found|invalid)/i.test(msg))) {
+        return { ok: false, status: 502, error: `El modelo «${modelo}» no existe en DeepSeek: revisa DEEPSEEK_MODEL en Cloudflare.` };
+      }
+      return { ok: false, status: 502, error: `DeepSeek respondió con un error (${res.status})${msg ? ': ' + msg : ''}.` };
     }
-    if (res.status === 413) return { ok: false, siguiente: false, status: 413, error: 'La foto es demasiado grande para la IA.' };
-    if (res.status === 403 || res.status === 404 ||
-        (/model/i.test(msg) && /(not found|does not exist|not allowed|blocked|permission|access|decommissioned)/i.test(msg))) {
-      return { ok: false, siguiente: true, motivo: 'no está activado en tu cuenta' };
-    }
-    if (res.status === 400 && /(image|vision|multimodal|content.*(type|part)|image_url)/i.test(msg)) {
-      return { ok: false, siguiente: true, motivo: 'no admite imágenes' };
-    }
-    return { ok: false, siguiente: false, status: 502, error: `La IA respondió con un error (${res.status})${msg ? ': ' + msg : ''}.` };
+    let datos;
+    try { datos = await res.json(); } catch { motivo = 'respuesta no válida'; continue; }
+    const ch = (datos && Array.isArray(datos.choices) && datos.choices[0]) || {};
+    const contenido = ch.message && typeof ch.message.content === 'string' ? ch.message.content : '';
+    const r = sacarJson(contenido);
+    if (r) return { ok: true, crudo: r.obj, cortada: r.cortada };
+    motivo = !contenido.trim() ? 'respuesta vacía'
+      : (ch.finish_reason === 'length' ? 'la respuesta se cortó antes de la primera línea' : 'texto sin las líneas');
   }
-
-  let datos;
-  try { datos = await res.json(); } catch { return { ok: false, siguiente: false, status: 502, error: 'Respuesta de la IA no válida.' }; }
-  const contenido = datos && datos.choices && datos.choices[0] && datos.choices[0].message
-    ? datos.choices[0].message.content : '';
-  const crudo = sacarJson(contenido);
-  if (!crudo) {
-    return { ok: false, siguiente: false, status: 502,
-      error: 'La IA no devolvió las líneas en un formato legible. Prueba otra vez o con una foto más clara.' };
-  }
-  return { ok: true, crudo };
-}
-
-/* 577 · Una lectura con DeepSeek. Cualquier fallo devuelve { ok:false, motivo,
- * config } y el que llama pasa a Groq. config = fallo que no se arregla
- * reintentando (clave, saldo, modelo inexistente o sin imágenes). */
-async function probarDeepseek(env, cand, imagen, aviso) {
-  let res;
-  try {
-    res = await llamarIa(env, cand, imagen, true, aviso);
-    if (res.status === 400 || res.status === 422) {
-      const t = await res.clone().text().catch(() => '');
-      if (/response_format|json/i.test(t) && !/image/i.test(t)) res = await llamarIa(env, cand, imagen, false, aviso);
-    }
-  } catch (e) {
-    const tarde = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
-    return { ok: false, motivo: tarde ? 'tardó demasiado' : 'no se pudo contactar' };
-  }
-  if (!res.ok) {
-    const t = await res.text().catch(() => '');
-    let msg = '';
-    try { msg = (JSON.parse(t).error || {}).message || ''; } catch { msg = t.slice(0, 160); }
-    msg = String(msg).slice(0, 160);
-    if (res.status === 401) return { ok: false, config: true, motivo: 'la clave DEEPSEEK_API_KEY no es válida' };
-    if (res.status === 402) return { ok: false, config: true, motivo: 'la cuenta de DeepSeek no tiene saldo' };
-    if (res.status === 429) return { ok: false, motivo: 'límite de peticiones de DeepSeek' };
-    if (/(image|vision|multimodal|image_url|unknown variant|content.*(type|part))/i.test(msg)) {
-      return { ok: false, config: true, motivo: `el modelo «${cand.modelo}» no admite imágenes` };
-    }
-    if (res.status === 404 || /model/i.test(msg) && /(not exist|not found|invalid)/i.test(msg)) {
-      return { ok: false, config: true, motivo: `el modelo «${cand.modelo}» no existe (revisa DEEPSEEK_MODEL)` };
-    }
-    return { ok: false, motivo: `error ${res.status}${msg ? ': ' + msg : ''}` };
-  }
-  let datos;
-  try { datos = await res.json(); } catch { return { ok: false, motivo: 'respuesta no válida' }; }
-  const msj = datos && datos.choices && datos.choices[0] && datos.choices[0].message;
-  const crudo = sacarJson(msj ? msj.content : '');
-  if (!crudo) return { ok: false, motivo: 'no devolvió las líneas en formato legible' };
-  return { ok: true, crudo };
+  return { ok: false, status: 502,
+    error: `DeepSeek no devolvió las líneas en un formato legible (${motivo}; 2 intentos). Prueba otra vez o con una foto más clara y recta; si sigue, mete las líneas a mano.` };
 }
 
 /* 553d · Aquí había `export const _pruebas`, que solo servía para las pruebas.
