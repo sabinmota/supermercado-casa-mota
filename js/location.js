@@ -3,7 +3,23 @@
  * Modal "¿Dónde llevamos tu pedido?" — GPS + Nominatim reverse geocoding
  * Guard de checkout — bloquea confirmación si no hay dirección
  *
- * Depende de: api.js (DB, _SB_URL, _SB_HEADERS), auth.v33.js (getClientSession, setClientSession)
+ * 589 · ZONA DE ENTREGA (pedido del dueño 05-dic): solo se entrega dentro del
+ *   municipio de Hato Mayor del Rey y cuenta el PUNTO DE ENTREGA, no dónde
+ *   está el teléfono.
+ *   · El modal tiene un mapa (Leaflet, vendor/leaflet-1.9.4) con la línea del
+ *     municipio. Marcar el punto es OBLIGATORIO: tocando el mapa, arrastrando
+ *     el punto o con «Detectar mi ubicación». Debajo dice si está dentro o
+ *     fuera de la zona.
+ *   · Al confirmar el pedido: sin punto, o con el punto FUERA del municipio,
+ *     NO se crea el pedido; se abre este modal con el motivo.
+ *   · En «Mi ubicación» (sin pedido de por medio) se puede guardar un punto
+ *     fuera, con aviso: el pedido se frena al confirmar.
+ *   · Si el límite del municipio no carga (fallo de red), no se bloquea: no se
+ *     pierde una venta por eso.
+ *   Comprobación en la tienda (no en la base): para clientes normales basta.
+ *
+ * Depende de: api.js (DB, _SB_URL, _SB_HEADERS), auth.v33.js (getClientSession, setClientSession),
+ *             js/zona-entrega.js (ZonaEntrega)
  */
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -15,6 +31,9 @@ let _gpsDetectedLat     = null;
 let _gpsDetectedLng     = null;
 let _gpsDetectedAddress = '';
 let _gpsDetectedCity    = '';
+
+// 589 · mapa del punto de entrega
+let _locMapa = null, _locMarca = null, _locCapaZona = null, _locLeafletProm = null;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 //  TELÉFONO — máscara 809-696-1013
@@ -85,25 +104,30 @@ function openLocationModal(onConfirm, forceOpen = false) {
     _locBindPhoneMask(phoneInput);
   }
 
-  // Mostrar el mapa si ya tiene coordenadas guardadas
-  if (client && client.locLat && client.locLng) {
-    _gpsDetectedLat = client.locLat;
-    _gpsDetectedLng = client.locLng;
-    _locShowMap(client.locLat, client.locLng);
-  } else {
-    _locHideMap();
+  // 589 · punto guardado (si lo hay); si no, el cliente debe marcarlo
+  if (client && _locNum(client.locLat) !== null && _locNum(client.locLng) !== null) {
+    _gpsDetectedLat = _locNum(client.locLat);
+    _gpsDetectedLng = _locNum(client.locLng);
   }
+  _locHideError();
+  const usar = document.getElementById('locUsarDirBtn');
+  if (usar) usar.hidden = true;
 
   // Mostrar modal
   modal.classList.remove('hidden');
   document.body.style.overflow = 'hidden';
+
+  // 589 · mapa con la zona (se carga al abrir: la tienda no paga Leaflet si no se usa)
+  _locIniciarMapa();
 }
 
 /** Cierra el modal sin guardar */
 function closeLocationModal() {
   const modal = document.getElementById('locationModal');
   if (modal) modal.classList.add('hidden');
-  document.body.style.overflow = '';
+  // si el pago sigue abierto debajo, la página sigue bloqueada
+  const chk = document.getElementById('checkoutModal');
+  document.body.style.overflow = (chk && !chk.classList.contains('hidden')) ? 'hidden' : '';
   _gpsModalCallback = null;
 }
 
@@ -192,6 +216,8 @@ async function _onGPSSuccess(pos) {
     _locShowMap(lat, lng);
     _locSetStep('detected');
     _locHideError();
+    const usar = document.getElementById('locUsarDirBtn');
+    if (usar) usar.hidden = true;
 
   } catch(e) {
     // Nominatim falló — rellenar con coordenadas y dejar que edite
@@ -235,6 +261,20 @@ async function locConfirmAddress() {
     return;
   }
 
+  // 589 · el punto de entrega en el mapa es OBLIGATORIO
+  if (_locNum(_gpsDetectedLat) === null || _locNum(_gpsDetectedLng) === null) {
+    _locShowError('Marca en el mapa el punto donde entregamos tu pedido: toca el mapa o usa «Detectar mi ubicación».');
+    document.getElementById('locMapWrap')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    return;
+  }
+  // 589 · fuera del municipio: con un pedido de por medio NO se sigue
+  const zona = await _locZonaDe(_gpsDetectedLat, _gpsDetectedLng);
+  if (zona === 'fuera' && typeof _gpsModalCallback === 'function') {
+    _locShowError(`Ese punto está fuera de ${_locNombreZona()}. Solo entregamos dentro del municipio: mueve el punto dentro de la línea verde para hacer tu pedido.`);
+    document.getElementById('locMapWrap')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    return;
+  }
+
   // El teléfono sigue siendo opcional, pero si lo escriben debe estar completo:
   // un número a medias no sirve para coordinar la entrega.
   if (phone && phone.replace(/\D/g, '').length !== 10) {
@@ -251,12 +291,12 @@ async function locConfirmAddress() {
     const client = (typeof getClientSession === 'function') ? getClientSession() : null;
     if (!client) throw new Error('Sesión no encontrada');
 
-    // Campos a actualizar
+    // Campos a actualizar · 589: el punto marcado en el mapa (obligatorio)
     const patch = {
       address,
       city:    city  || client.city  || '',
-      locLat:  _gpsDetectedLat  || client.locLat  || null,
-      locLng:  _gpsDetectedLng  || client.locLng  || null,
+      locLat:  _locRed(_gpsDetectedLat),
+      locLng:  _locRed(_gpsDetectedLng),
     };
     // Guardar teléfono solo si el usuario escribió algo
     if (phone) patch.phone = phone;
@@ -274,13 +314,21 @@ async function locConfirmAddress() {
       Object.assign(currentClient, patch);
     }
 
-    // Cerrar modal
+    // Cerrar modal · 589: closeLocationModal() borra el callback, así que se
+    // guarda ANTES (antes se perdía y el pedido no seguía solo tras guardar).
+    const seguir = _gpsModalCallback;
     closeLocationModal();
+    _gpsModalCallback = seguir;
 
-    // Mostrar toast de éxito
+    // Mostrar toast de éxito · 589: si el punto quedó fuera de la zona, se avisa
     if (typeof showToast === 'function') {
-      showToast('<i class="fas fa-location-dot"></i> Dirección guardada correctamente', 'success');
+      if (zona === 'fuera') {
+        showToast(`<i class="fas fa-triangle-exclamation"></i> Dirección guardada, pero está <b>fuera de ${_locNombreZona()}</b>: solo entregamos dentro del municipio. Para hacer un pedido, marca un punto dentro de la zona.`, 'warning');
+      } else {
+        showToast('<i class="fas fa-location-dot"></i> Dirección guardada correctamente', 'success');
+      }
     }
+    _locPintarZonaCheckout();   // 589 · si el pago está abierto, se actualiza su aviso
 
     // Ejecutar callback (continuar con el checkout, etc.)
     if (typeof _gpsModalCallback === 'function') {
@@ -320,19 +368,194 @@ function _locSetStep(step) {
   }
 }
 
-function _locShowMap(lat, lng) {
-  const wrap = document.getElementById('locMapWrap');
-  const iframe = document.getElementById('locMapIframe');
-  if (!wrap || !iframe) return;
-  // Google Maps embed sin API key — zoom 17 para vista de calle
-  const src = `https://maps.google.com/maps?q=${lat},${lng}&z=17&output=embed`;
-  iframe.src = src;
-  wrap.style.display = 'block';
+/* 589 · El mapa ya no es un iframe de Google (no se podía marcar el punto):
+ * es Leaflet con calles de OpenStreetMap, el punto se arrastra o se toca el
+ * mapa, y se dibuja la línea del municipio. */
+function _locShowMap(lat, lng) { _locFijarPunto(lat, lng, false); }
+function _locHideMap() { /* 589 · el mapa siempre está visible */ }
+
+function _locNum(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return isFinite(n) && n !== 0 ? n : null;
+}
+const _locRed = n => _locNum(n) === null ? null : Math.round(Number(n) * 1e6) / 1e6;
+const _locNombreZona = () => (window.ZonaEntrega && ZonaEntrega.NOMBRE) || 'Hato Mayor del Rey';
+
+function _locCargarLeaflet() {
+  if (window.L && window.L.map) return Promise.resolve(window.L);
+  if (_locLeafletProm) return _locLeafletProm;
+  _locLeafletProm = new Promise((ok, mal) => {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet'; css.href = 'vendor/leaflet-1.9.4/leaflet.css';
+    document.head.appendChild(css);
+    const s = document.createElement('script');
+    s.src = 'vendor/leaflet-1.9.4/leaflet.js';
+    s.onload = () => (window.L && window.L.map) ? ok(window.L) : mal(new Error('sin Leaflet'));
+    s.onerror = () => { _locLeafletProm = null; mal(new Error('no cargó Leaflet')); };
+    document.head.appendChild(s);
+  });
+  return _locLeafletProm;
 }
 
-function _locHideMap() {
-  const wrap = document.getElementById('locMapWrap');
-  if (wrap) wrap.style.display = 'none';
+/* 'dentro' | 'fuera' | 'desconocido' (el límite no cargó: no se bloquea) */
+async function _locZonaDe(lat, lng) {
+  if (_locNum(lat) === null || _locNum(lng) === null) return 'sin_punto';
+  if (!window.ZonaEntrega) return 'desconocido';
+  try { await ZonaEntrega.cargar(); } catch (e) { return 'desconocido'; }
+  const d = ZonaEntrega.dentro(lat, lng);
+  return d === true ? 'dentro' : d === false ? 'fuera' : 'desconocido';
+}
+
+async function _locIniciarMapa() {
+  const lienzo = document.getElementById('locMapa');
+  if (!lienzo) return;
+  _locPintarZona();
+  let L;
+  try { L = await _locCargarLeaflet(); }
+  catch (e) {
+    _locShowError('No se pudo cargar el mapa (¿sin internet?). Revisa la conexión y vuelve a abrir esta ventana.');
+    return;
+  }
+  const hay = _locNum(_gpsDetectedLat) !== null && _locNum(_gpsDetectedLng) !== null;
+  const centro = (window.ZonaEntrega && ZonaEntrega.CENTRO) || [18.7629, -69.2569];
+  if (!_locMapa) {
+    L.Icon.Default.imagePath = 'vendor/leaflet-1.9.4/images/';
+    _locMapa = L.map(lienzo, { zoomControl: true, attributionControl: true })
+      .setView(hay ? [_gpsDetectedLat, _gpsDetectedLng] : centro, hay ? 17 : 14);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, attribution: '&copy; OpenStreetMap',
+    }).addTo(_locMapa);
+    _locMapa.on('click', ev => _locFijarPunto(ev.latlng.lat, ev.latlng.lng, true));
+  }
+  // línea del municipio (una sola vez)
+  if (!_locCapaZona && window.ZonaEntrega) {
+    ZonaEntrega.cargar().then(() => {
+      if (_locCapaZona || !_locMapa) return;
+      _locCapaZona = L.polygon(ZonaEntrega.contornos(), {
+        color: '#1a7c3e', weight: 2.5, opacity: .9, fillColor: '#1a7c3e', fillOpacity: .06, interactive: false,
+      }).addTo(_locMapa);
+      _locPintarZona();
+      _locEncuadrar();
+    }).catch(() => _locPintarZona());
+  }
+  if (hay) _locPonerMarca(_gpsDetectedLat, _gpsDetectedLng);
+  else if (_locMarca) { _locMapa.removeLayer(_locMarca); _locMarca = null; }
+  // estaba oculto: Leaflet tiene que volver a medir el hueco antes de centrar
+  setTimeout(() => {
+    if (!_locMapa) return;
+    _locMapa.invalidateSize();
+    _locMapa.setView(hay ? [_gpsDetectedLat, _gpsDetectedLng] : centro, hay ? Math.max(_locMapa.getZoom(), 16) : 14);
+    _locEncuadrar();
+  }, 80);
+}
+
+/* 589 · Si el punto guardado está FUERA del municipio, el mapa se aleja para
+ * enseñar a la vez el punto y la línea verde: así el cliente ve hasta dónde
+ * entregamos. Solo al abrir (no mientras arrastra el punto). */
+async function _locEncuadrar() {
+  if (!_locMapa || !_locCapaZona) return;
+  if (_locNum(_gpsDetectedLat) === null || _locNum(_gpsDetectedLng) === null) return;
+  if (await _locZonaDe(_gpsDetectedLat, _gpsDetectedLng) !== 'fuera') return;
+  const b = _locCapaZona.getBounds().extend([_gpsDetectedLat, _gpsDetectedLng]);
+  _locMapa.fitBounds(b, { padding: [18, 18], maxZoom: 15 });
+}
+
+function _locPonerMarca(lat, lng) {
+  if (!_locMapa || !window.L) return;
+  if (!_locMarca) {
+    _locMarca = L.marker([lat, lng], { draggable: true, autoPan: true, title: 'Punto de entrega' }).addTo(_locMapa);
+    _locMarca.on('dragend', () => { const p = _locMarca.getLatLng(); _locFijarPunto(p.lat, p.lng, true); });
+  } else {
+    _locMarca.setLatLng([lat, lng]);
+  }
+}
+
+/* desdeMapa = lo tocó o lo arrastró el cliente (se ofrece usar la dirección del punto) */
+function _locFijarPunto(lat, lng, desdeMapa) {
+  if (_locNum(lat) === null || _locNum(lng) === null) return;
+  _gpsDetectedLat = _locRed(lat);
+  _gpsDetectedLng = _locRed(lng);
+  _locHideError();
+  if (_locMapa) {
+    _locPonerMarca(_gpsDetectedLat, _gpsDetectedLng);
+    if (!desdeMapa) _locMapa.setView([_gpsDetectedLat, _gpsDetectedLng], Math.max(_locMapa.getZoom(), 17));
+  }
+  const usar = document.getElementById('locUsarDirBtn');
+  if (usar && desdeMapa) usar.hidden = false;
+  _locPintarZona();
+}
+
+/* Aviso bajo el mapa: sin punto · dentro · fuera · desconocido */
+async function _locPintarZona() {
+  const el = document.getElementById('locZonaEstado');
+  if (!el) return;
+  const z = await _locZonaDe(_gpsDetectedLat, _gpsDetectedLng);
+  const nombre = _locNombreZona();
+  const txt = {
+    sin_punto:   ['loc-zona--pend',  'fa-hand-pointer',          `<b>Marca en el mapa dónde entregamos</b>: toca el mapa o usa «Detectar mi ubicación». Entregamos solo dentro de ${nombre} (la línea verde).`],
+    dentro:      ['loc-zona--ok',    'fa-circle-check',          `<b>Dentro de nuestra zona de entrega</b> (${nombre}). Si no es exacto, arrastra el punto.`],
+    fuera:       ['loc-zona--fuera', 'fa-triangle-exclamation',  `<b>Este punto está fuera de ${nombre}.</b> Solo entregamos dentro del municipio (la línea verde): con este punto no se puede hacer el pedido.`],
+    desconocido: ['loc-zona--pend',  'fa-circle-info',           `Entregamos solo dentro de ${nombre}. Arrastra el punto hasta el lugar exacto de entrega.`],
+  }[z] || null;
+  if (!txt) { el.hidden = true; return; }
+  el.className = 'loc-zona ' + txt[0];
+  el.innerHTML = `<i class="fas ${txt[1]}"></i><span>${txt[2]}</span>`;
+  el.hidden = false;
+}
+
+/* «Usar la dirección de este punto»: rellena dirección y ciudad (OpenStreetMap) */
+async function locUsarDireccionDelPunto() {
+  const btn = document.getElementById('locUsarDirBtn');
+  if (_locNum(_gpsDetectedLat) === null || !btn) return;
+  btn.disabled = true;
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?lat=${_gpsDetectedLat}&lon=${_gpsDetectedLng}&format=json&addressdetails=1`,
+      { headers: { 'Accept-Language': 'es' } }
+    );
+    const data = await res.json();
+    const a = data.address || {};
+    const road = a.road || a.pedestrian || a.footway || a.street || '';
+    const partes = [];
+    if (road) partes.push(road + (a.house_number ? ' #' + a.house_number : ''));
+    const barrio = a.suburb || a.neighbourhood || a.quarter || '';
+    if (barrio) partes.push(barrio);
+    const dir = partes.join(', ') || String(data.display_name || '').split(',').slice(0, 2).join(',').trim();
+    const ciudad = a.city || a.town || a.village || a.municipality || a.county || a.state || '';
+    if (dir) document.getElementById('locAddressInput').value = dir;
+    if (ciudad) document.getElementById('locCityInput').value = ciudad;
+    btn.hidden = true;
+    if (!dir) _locShowError('Ese punto no tiene calle conocida: escribe la dirección a mano.');
+  } catch (e) {
+    _locShowError('No se pudo leer la dirección de ese punto: escríbela a mano.');
+  } finally { btn.disabled = false; }
+}
+
+/* 589 · En el pago («Datos de entrega»): aviso de zona con botón para cambiar el punto */
+async function _locPintarZonaCheckout() {
+  const box = document.getElementById('chkDelivery');
+  const modal = document.getElementById('checkoutModal');
+  if (!box || !modal || modal.classList.contains('hidden')) return;
+  const client = (typeof getClientSession === 'function') ? getClientSession() : null;
+  if (!client) return;
+  const z = await _locZonaDe(client.locLat, client.locLng);
+  let el = document.getElementById('chkZonaEntrega');
+  if (!el) { el = document.createElement('div'); el.id = 'chkZonaEntrega'; box.appendChild(el); }
+  const nombre = _locNombreZona();
+  const boton = '<button type="button" class="chk-zona-btn" onclick="openLocationModal(null, true)"><i class="fas fa-map-pin"></i> Cambiar punto de entrega</button>';
+  if (z === 'dentro') {
+    el.className = 'chk-zona chk-zona--ok';
+    el.innerHTML = `<i class="fas fa-circle-check"></i><span>Punto de entrega dentro de nuestra zona (${nombre}).</span>`;
+  } else if (z === 'fuera') {
+    el.className = 'chk-zona chk-zona--fuera';
+    el.innerHTML = `<i class="fas fa-triangle-exclamation"></i><span><b>Tu punto de entrega está fuera de ${nombre}.</b> Solo entregamos dentro del municipio: marca un punto dentro de la zona para poder confirmar el pedido.</span>${boton}`;
+  } else if (z === 'sin_punto') {
+    el.className = 'chk-zona chk-zona--fuera';
+    el.innerHTML = `<i class="fas fa-map-location-dot"></i><span><b>Falta marcar en el mapa dónde entregamos.</b> Entregamos solo dentro de ${nombre}.</span>${boton}`;
+  } else {
+    el.remove();
+  }
 }
 
 function _locShowError(msg) {
@@ -372,21 +595,39 @@ function _installCheckoutGuard() {
   window._origConfirmOrder = orig;
 
   // Reemplazar con versión con guard
-  window.confirmOrder = function(btnEl) {
+  // 589 · además de la dirección: punto en el mapa y dentro del municipio
+  window.confirmOrder = async function(btnEl) {
     const client = (typeof getClientSession === 'function') ? getClientSession() : null;
     const hasAddress = client && client.address && client.address.trim().length > 2;
+    const zona = client ? await _locZonaDe(client.locLat, client.locLng) : 'sin_punto';
 
-    if (!hasAddress) {
-      // Sin dirección → abrir modal GPS primero
+    if (!hasAddress || zona === 'sin_punto' || zona === 'fuera') {
+      // Falta algo → abrir el modal; al guardar un punto válido, sigue el pedido
       openLocationModal(() => {
-        // Una vez guardada la dirección, continuar con el pedido
         window._origConfirmOrder(btnEl);
       });
+      if (hasAddress && zona === 'fuera') {
+        _locShowError(`Tu punto de entrega está fuera de ${_locNombreZona()}. Solo entregamos dentro del municipio: mueve el punto dentro de la línea verde para hacer tu pedido.`);
+      } else if (hasAddress && zona === 'sin_punto') {
+        _locShowError('Para hacer el pedido, marca en el mapa el punto exacto donde entregamos.');
+      }
     } else {
-      // Ya tiene dirección → proceder directamente
+      // Dirección y punto dentro de la zona (o el límite no cargó) → proceder
       window._origConfirmOrder(btnEl);
     }
   };
+
+  // 589 · al abrir el pago, aviso de zona en «Datos de entrega»
+  const origOpen = window.openCheckout;
+  if (typeof origOpen === 'function' && !window._origOpenCheckout) {
+    window._origOpenCheckout = origOpen;
+    window.openCheckout = async function () {
+      const r = await origOpen.apply(this, arguments);
+      _locPintarZonaCheckout();
+      return r;
+    };
+  }
+  if (window.ZonaEntrega) ZonaEntrega.cargar().catch(() => {});   // listo antes de pagar
 
   console.log('[location.js] Guard de checkout instalado ✅');
 }

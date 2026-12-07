@@ -28,7 +28,7 @@
       }
       /* 2) Versión */
       try {
-        var VER = '535', KEY = 'cm_app_ver';
+        var VER = '536', KEY = 'cm_app_ver';
         var stored = sessionStorage.getItem(KEY);
         if (stored !== VER) {
           sessionStorage.setItem(KEY, VER);
@@ -235,6 +235,35 @@
       box-shadow: 0 0 0 3px rgba(26,124,62,.1);
       background: #fff !important;
     }
+
+    /* 589 · Mapa del punto de entrega + aviso de zona */
+    .loc-mapa-wrap { margin-bottom: 16px; }
+    .loc-mapa-tit { font-size: .82rem; font-weight: 600; color: #444; margin-bottom: 6px; }
+    .loc-mapa-tit i { color: #e07b00; }
+    .loc-mapa-tit span { font-weight: 400; color: #999; font-size: .76rem; }
+    .loc-mapa { width: 100%; height: 230px; border-radius: 14px; overflow: hidden;
+      border: 1.5px solid #e2e8f0; background: #eef2ee; z-index: 0; }
+    .loc-zona { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px;
+      border-radius: 10px; padding: 9px 12px; font-size: .82rem; line-height: 1.4; }
+    .loc-zona[hidden] { display: none; }
+    .loc-zona i { margin-top: 2px; flex-shrink: 0; }
+    .loc-zona--ok    { background: #e8f5ee; color: #1a5e33; border: 1px solid #c8e6d2; }
+    .loc-zona--fuera { background: #fff3f3; color: #b71c1c; border: 1px solid #ffcdd2; border-left: 4px solid #e53935; }
+    .loc-zona--pend  { background: #fff8e1; color: #7a4f01; border: 1px solid #ffe0a3; }
+    .loc-usar-dir { margin-top: 8px; width: 100%; padding: 9px 12px; border-radius: 10px;
+      border: 1.5px dashed #1a7c3e; background: #fff; color: #1a7c3e; font-weight: 700;
+      font-family: inherit; font-size: .84rem; cursor: pointer; }
+    .loc-usar-dir[hidden] { display: none; }
+    .loc-usar-dir:disabled { opacity: .6; }
+    /* 589 · aviso de zona en «Datos de entrega» del pago */
+    .chk-zona { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 7px;
+      border-radius: 8px; padding: 8px 10px; font-size: .8rem; line-height: 1.4; }
+    .chk-zona > span { flex: 1 1 200px; }
+    .chk-zona i { margin-top: 2px; }
+    .chk-zona--ok    { background: #e8f5ee; color: #1a5e33; }
+    .chk-zona--fuera { background: #fff3f3; color: #b71c1c; border-left: 4px solid #e53935; }
+    .chk-zona-btn { border: none; border-radius: 50px; background: #1a7c3e; color: #fff; font-weight: 700;
+      font-family: inherit; font-size: .78rem; padding: 7px 12px; cursor: pointer; }
 
     /* Desktop: modal centrado */
     @media (min-width: 600px) {
@@ -1533,14 +1562,15 @@
         </div>
       </div>
 
-      <!-- Mapa embed -->
-      <div id="locMapWrap" style="display:none;margin-bottom:16px;border-radius:14px;overflow:hidden;border:1.5px solid #e2e8f0;">
-        <iframe id="locMapIframe"
-                style="width:100%;height:180px;border:none;display:block"
-                loading="lazy"
-                referrerpolicy="no-referrer-when-downgrade"
-                title="Mapa de ubicación">
-        </iframe>
+      <!-- 589 · Mapa: el punto de entrega es OBLIGATORIO y debe caer dentro del
+           municipio de Hato Mayor del Rey (línea verde). Lo maneja js/location.js. -->
+      <div id="locMapWrap" class="loc-mapa-wrap">
+        <div class="loc-mapa-tit"><i class="fas fa-map-pin"></i> Punto de entrega <span>(toca el mapa o arrastra el punto)</span></div>
+        <div id="locMapa" class="loc-mapa" role="application" aria-label="Mapa para marcar el punto de entrega"></div>
+        <div id="locZonaEstado" class="loc-zona" hidden></div>
+        <button type="button" id="locUsarDirBtn" class="loc-usar-dir" onclick="locUsarDireccionDelPunto()" hidden>
+          <i class="fas fa-arrow-down"></i> Usar la dirección de este punto
+        </button>
       </div>
 
       <!-- Error -->
@@ -1622,7 +1652,9 @@
   <script src="js/busqueda-voz.js?v=2"></script>
   <!-- 546 · Al arrastrar con el teclado abierto, se baja el teclado (la cabecera no se mueve) -->
   <script src="js/cabecera-fija.js?v=2"></script>
-  <script src="js/location.js?v=122"></script>
+  <!-- 589 · límite del municipio Hato Mayor del Rey (datos/zona-hato-mayor.json, © OpenStreetMap) -->
+  <script src="js/zona-entrega.js?v=1"></script>
+  <script src="js/location.js?v=123"></script>
   <!-- js/chat.js (Maya) retirado de la tienda en el build 361 · sigue activo en admin.html.
        533 · La tienda ya no usa IA: tampoco carga js/ia-modelos.js. -->
 
