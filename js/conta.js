@@ -139,6 +139,8 @@
     NUMERO_PAGO_LARGO:        'El número del cheque o de la transferencia admite como máximo 30 caracteres.',
     BANCO_INVALIDO:           'Elige la entidad bancaria de la lista.',
     CREDITO_MAYOR_QUE_FACTURA: 'Lo no recibido no puede valer más que el total de la factura.',
+    FALTANTE_INVALIDO:        'La cantidad que faltó debe ser mayor que 0 y menor que la facturada (si no llegó nada, usa la X).',
+    conta_recepcion_lineas_faltante_ck: 'La cantidad que faltó debe ser menor que la facturada (si no llegó nada, usa la X).',
     NCF_INVALIDO:             'El e-NCF no es válido: E + 12 cifras (ej. E310000008681) o B + 10 cifras (ej. B0100000123).',
     NCF_REPETIDO:             'Ese e-NCF ya está registrado en otra factura de este proveedor.',
     conta_facturas_ncf_ck:    'El e-NCF no es válido: E + 12 cifras o B + 10 cifras.',
@@ -681,12 +683,14 @@
           ? `<table class="ct-det__tabla"><thead><tr><th>#</th><th>Código</th><th>Descripción</th><th>Producto</th><th class="n">Cant.</th><th class="n" title="Precio de una caja/fardo/unidad tal como lo factura el proveedor, sin ITBIS">Precio fact.</th><th class="n">Importe</th></tr></thead><tbody>${
             ls.map(l => {
               const p = l.producto_id ? prodPorId(l.producto_id) : null;
-              return `<tr${l.recibido === false ? ' class="ct-det--norec"' : ''}><td>${l.orden}</td><td>${esc(l.codigo) || '—'}</td><td>${esc(l.descripcion)}${l.recibido === false ? ' <span class="ct-norec">No recibido</span>' : ''}</td>
+              const fl = l.recibido !== false ? Number(l.faltante) || 0 : 0;   // 590
+              return `<tr${l.recibido === false ? ' class="ct-det--norec"' : ''}><td>${l.orden}</td><td>${esc(l.codigo) || '—'}</td><td>${esc(l.descripcion)}${l.recibido === false ? ' <span class="ct-norec">No recibido</span>' : ''}${fl > 0 ? ` <span class="ct-norec" title="Recibido ${r3(Number(l.cantidad) - fl)} de ${Number(l.cantidad)}">Faltó ${fl}</span>` : ''}</td>
                 <td>${l.producto_id ? esc(p ? p.name : '(producto ' + l.producto_id + ')') : '<span class="ct-noemp">No emparejado</span>'}</td>
                 <td class="n">${Number(l.cantidad)}</td><td class="n">${money(l.costo_unitario)}</td><td class="n">${money(l.importe)}</td></tr>`;
             }).join('')}</tbody></table>
             <p class="ct-nota">Suma de líneas ${money(r.suma_lineas)}${r.monto_factura != null ? ` · Factura ${money(r.monto_factura)}` : ''}${(() => {
-              const c = r2(ls.filter(l => l.recibido === false).reduce((a, l) => a + Number(l.importe || 0), 0));
+              const c = r2(ls.reduce((a, l) => a + (l.recibido === false ? Number(l.importe || 0)
+                : r2((Number(l.faltante) || 0) * Number(l.costo_unitario || 0))), 0));   // 590 · + faltantes
               return c > 0 ? ` · <span class="ct-cred-txt">Créditos (no recibido) − ${money(c)}</span>` : '';
             })()}${r.ncf ? ` · <span class="ct-ncf-txt">e-NCF ${esc(r.ncf)}</span>` : ''}${r.notas ? ' · ' + esc(r.notas) : ''}</p>
             <div class="ct-det__acc">
@@ -762,7 +766,7 @@
       if (!l.producto_id || l.recibido === false) return;
       const g = grupos[l.producto_id] || (grupos[l.producto_id] = { id: l.producto_id, u: 0, s: 0, pend: false, desc: l.descripcion });
       if (l.costo_unidad == null || l.und_caja == null) { if (l.regalo_de == null) g.pend = true; return; }
-      const u = Number(l.cantidad) * Number(l.und_caja);
+      const u = (Number(l.cantidad) - (Number(l.faltante) || 0)) * Number(l.und_caja);   // 590 · solo lo recibido
       g.u += u; g.s += u * Number(l.costo_unidad);
     });
     const filas = Object.values(grupos).map(g => {
@@ -1606,10 +1610,13 @@
     if (e === null || isNaN(e) || e < 1) return { motivo: 'falta und/caja' };
     if (it === null || isNaN(it) || it < 0) return { motivo: 'falta el ITBIS de la línea' };
     if (l.exenta && estadoExentas().estado === 'no') return { motivo: 'exenta sin acreditar por el pie' };
-    const unidP = r3(c) * e;
-    const extra = regalosDe(l).reduce((a, g) => a + r3(num(g.cantidad)) * (num(g.empaque) >= 1 ? num(g.empaque) : e), 0);
+    /* 590 · Faltante: lo pagado por lo recibido se reparte entre lo recibido
+     * (igual que _conta_lineas_costeo del SQL 125). */
+    const f = faltaDe(l);
+    const unidP = r3(r3(c) - f) * e;
+    const extra = regalosDe(l).reduce((a, g) => a + r3(r3(num(g.cantidad)) - faltaDe(g)) * (num(g.empaque) >= 1 ? num(g.empaque) : e), 0);
     const d = descInvisible();
-    const base = importe(l) * (1 - d / 100) + it;
+    const base = (importe(l) * (1 - d / 100) + it) * (f > 0 ? (r3(c) - f) / r3(c) : 1);
     return { valor: base / (unidP + extra), unid: unidP + extra, unidP, extra, sinLicuar: extra ? base / unidP : null, d };
   }
   function celdaCostoUnidad(l) {
@@ -1640,7 +1647,30 @@
   /* 555 · ¿Llegó la mercancía de esta línea? Por defecto sí (también lo que
    * lee la IA). Lo NO recibido pasa a «Créditos disponibles». */
   const recibida = l => l.recibido !== false;
-  function creditoRec() { return r2(S.lineas.filter(l => !recibida(l)).reduce((a, l) => a + importe(l), 0)); }
+  /* 590 · Llegó solo una parte: «Faltó» = unidades facturadas que no llegaron.
+   * Vacío o 0 = llegó todo. Con la X falta la línea entera (aquí cuenta 0).
+   * faltaEstado: '' | 'ok' | 'mal' (no es número, negativo o ≥ la cantidad). */
+  function faltaEstado(l) {
+    if (!recibida(l)) return '';
+    const f = num(l.faltante);
+    if (f === null || f === 0) return '';
+    const c = num(l.cantidad);
+    if (isNaN(f) || f < 0 || !(c > 0) || r3(f) >= r3(c)) return 'mal';
+    return 'ok';
+  }
+  const faltaDe = l => faltaEstado(l) === 'ok' ? r3(num(l.faltante)) : 0;
+  function creditoLinea(l) {
+    if (!recibida(l)) return importe(l);
+    const f = faltaDe(l), k = num(l.costo);
+    return f > 0 && k !== null && !isNaN(k) ? r2(f * r2(k)) : 0;
+  }
+  function creditoRec() { return r2(S.lineas.reduce((a, l) => a + creditoLinea(l), 0)); }
+  function notaFalta(l) {
+    const e = faltaEstado(l);
+    if (e === 'mal') return `<small class="ct-falta-nota ct-falta-nota--mal">menor que ${esc(l.cantidad)}; si no llegó nada, X</small>`;
+    if (e === 'ok') return `<small class="ct-falta-nota">recibido ${String(r3(r3(num(l.cantidad)) - faltaDe(l)))} de ${esc(l.cantidad)}</small>`;
+    return '';
+  }
 
   function pintarLineas() {
     const tb = $('ctRecLineas');
@@ -1658,7 +1688,7 @@
       <tr data-i="${i}" class="${l.producto_id ? '' : 'ct-l--sin'}">
         <td class="ct-l__n">${n + 1}</td>
         <td class="ct-rc"><button type="button" class="ct-chk ct-chk--si ct-chk--on" data-act="recibido" data-i="${i}" title="Recibido" aria-label="Recibido" aria-pressed="true"${dis}><i class="fas fa-check"></i></button></td>
-        <td class="ct-rc"><button type="button" class="ct-chk ct-chk--no" data-act="norecibido" data-i="${i}" title="Marcar como NO recibido: pasa a Créditos disponibles" aria-label="No recibido" aria-pressed="false"${dis}><i class="fas fa-xmark"></i></button></td>
+        <td class="ct-rc ct-rc--no"><div class="ct-norec-box"><button type="button" class="ct-chk ct-chk--no" data-act="norecibido" data-i="${i}" title="No llegó NADA de esta línea: pasa entera a Créditos disponibles" aria-label="No recibido" aria-pressed="false"${dis}><i class="fas fa-xmark"></i></button><input class="ct-in ct-in--falta${faltaEstado(l) === 'mal' ? ' ct-in--revisar' : ''}" data-campo="faltante" data-i="${i}" value="${esc(l.faltante || '')}" inputmode="decimal" placeholder="Faltó" title="Llegó solo una parte: escribe cuántas unidades (de las facturadas) NO llegaron" aria-label="Cantidad que faltó"${dis} /></div><div class="ct-falta-box">${notaFalta(l)}</div></td>
         <td><input class="ct-in ct-in--cod" data-campo="codigo" data-i="${i}" value="${esc(l.codigo)}" maxlength="40" placeholder="Referencia"${dis} />
           <div class="ct-l__codest">${estadoCodigo(l)}</div></td>
         <td><input class="ct-in ct-in--desc" data-campo="descripcion" data-i="${i}" value="${esc(l.descripcion)}" maxlength="200" placeholder="Descripción"${dis} /></td>
@@ -1678,7 +1708,7 @@
     const box = $('ctRecCreditos');
     if (!box) return;
     const dis = soloEmparejar() ? ' disabled' : '';
-    const no = S.lineas.map((l, i) => ({ l, i })).filter(x => !recibida(x.l));
+    const no = S.lineas.map((l, i) => ({ l, i })).filter(x => !recibida(x.l) || faltaDe(x.l) > 0);
     box.hidden = !no.length;
     if (!no.length) { box.innerHTML = ''; return; }
     box.innerHTML = `
@@ -1686,7 +1716,14 @@
         <small>Mercancía facturada que NO se recibió: se descuenta al pagar esta factura.</small></h4>
       <div class="table-wrap"><table class="data-table ct-lineas ct-creditos__tabla">
         <thead><tr><th>Código</th><th class="n">Cantidad</th><th>Descripción</th><th class="n">Valor total</th><th></th></tr></thead>
-        <tbody>${no.map(({ l, i }) => `
+        <tbody>${no.map(({ l, i }) => recibida(l) ? `
+          <tr>
+            <td>${esc(l.codigo) || '—'}</td>
+            <td class="n">${String(faltaDe(l))} <small class="ct-gris">de ${esc(l.cantidad)}</small></td>
+            <td>${esc(l.descripcion) || '—'} <span class="ct-norec">Faltó una parte</span><small class="ct-cu-nota">${String(faltaDe(l))} × ${money(num(l.costo))}</small></td>
+            <td class="n"><b>${money(creditoLinea(l))}</b></td>
+            <td class="n"><button type="button" class="btn-secondary ct-btn-sm" data-act="sinfaltante" data-i="${i}"${dis}><i class="fas fa-rotate-left"></i> Llegó todo</button></td>
+          </tr>` : `
           <tr>
             <td>${esc(l.codigo) || '—'}</td>
             <td class="n">${esc(l.cantidad)}</td>
@@ -1703,6 +1740,7 @@
     const l = S.lineas[i];
     if (!l || soloEmparejar() || recibida(l) === si) return;
     l.recibido = si;
+    if (!si) l.faltante = '';   // 590 · con la X falta toda la línea
     pintarLineas();
     pintarTotalesRec();
   }
@@ -1731,11 +1769,12 @@
     const { suma, total, monto } = totalesRec();
     const sin = S.lineas.filter(l => !l.producto_id).length;
     const nNo = S.lineas.filter(l => !recibida(l)).length;
+    const nFal = S.lineas.filter(l => faltaDe(l) > 0).length;   // 590
     const p = provPorId($('ctRecProv')?.value);
     const fecha = $('ctRecFecha')?.value;
     const dif = total !== null ? r2(total - suma) : 0;
     box.innerHTML = `
-      <div><span>Líneas</span><b>${S.lineas.length}${sin ? ` <small class="ct-noemp-txt">(${sin} no emparejada${sin === 1 ? '' : 's'})</small>` : ''}${nNo ? ` <small class="ct-cred-txt">(${nNo} no recibida${nNo === 1 ? '' : 's'})</small>` : ''}</b></div>
+      <div><span>Líneas</span><b>${S.lineas.length}${sin ? ` <small class="ct-noemp-txt">(${sin} no emparejada${sin === 1 ? '' : 's'})</small>` : ''}${nNo ? ` <small class="ct-cred-txt">(${nNo} no recibida${nNo === 1 ? '' : 's'})</small>` : ''}${nFal ? ` <small class="ct-cred-txt">(${nFal} con faltante)</small>` : ''}</b></div>
       <div><span>Suma de las líneas</span><b>${money(suma)}</b></div>
       ${filasImpuesto(suma, total, dif)}
       ${filasCosteo()}
@@ -1958,6 +1997,7 @@
       cantidad: String(Number(l.cantidad)), costo: String(Number(l.costo_unitario)),
       producto_id: l.producto_id || null, via: l.producto_id ? 'guardado' : '',
       recibido: l.recibido !== false,   // 555 · las de antes del 117 cuentan como recibidas
+      faltante: (l.recibido !== false && Number(l.faltante) > 0) ? String(Number(l.faltante)) : '',   // 590
       // 563/119 · und/caja e ITBIS guardados (las de antes del 119 llegan vacíos)
       ...(l.und_caja != null ? { empaque: String(Number(l.und_caja)), empDesc: false } : empaqueInicial(null, l.descripcion)),
       itbis: l.itbis != null ? String(Number(l.itbis)) : '',
@@ -2130,6 +2170,7 @@
       if (!String(l.descripcion).trim()) { errorRec(`${ERRORES.FALTA_DESCRIPCION} (línea ${i + 1})`); document.querySelector(foco('descripcion'))?.focus(); return; }
       if (c === null || isNaN(c) || c <= 0) { errorRec(`${ERRORES.CANTIDAD_INVALIDA} (línea ${i + 1})`); document.querySelector(foco('cantidad'))?.focus(); return; }
       if (k === null || isNaN(k) || k < 0) { errorRec(`${ERRORES.COSTO_INVALIDO} (línea ${i + 1})`); document.querySelector(foco('costo'))?.focus(); return; }
+      if (faltaEstado(l) === 'mal') { errorRec(`${ERRORES.FALTANTE_INVALIDO} (línea ${i + 1})`); document.querySelector(foco('faltante'))?.focus(); return; }   // 590
     }
     const tRaw = num($('ctRecTotal').value);
     if (tRaw !== null && (isNaN(tRaw) || tRaw <= 0)) return errorRec(ERRORES.TOTAL_INVALIDO, 'ctRecTotal');
@@ -2160,6 +2201,7 @@
             costo_unitario: r2(num(l.costo)),
             guardar_referencia: guardaReferencia(l),
             recibido: recibida(l),
+            faltante: faltaDe(l),   // 590 · SQL 125: unidades facturadas que no llegaron
             // 563/119 · la base calcula y guarda el costo por unidad con el descuento invisible
             und_caja: num(l.empaque) >= 1 ? Math.trunc(num(l.empaque)) : null,
             // 565 · exenta sin acreditar por el pie → sin ITBIS (la base la deja Pendiente)
@@ -2831,6 +2873,7 @@
       else if (act === 'costosrec') abrirCostos(id, false);
       else if (act === 'recibido') marcarRecibido(i, true);
       else if (act === 'norecibido') marcarRecibido(i, false);
+      else if (act === 'sinfaltante') { const l = S.lineas[i]; if (l && !soloEmparejar()) { l.faltante = ''; pintarLineas(); pintarTotalesRec(); } }   // 590
       else if (act === 'emparejar') abrirEmparejar(i);
       else if (act === 'soltar') { const l = S.lineas[i]; if (l) { l.producto_id = null; l.via = ''; l.manual = true; repintarCeldaProducto(i); pintarTotalesRec(); } }
     });
@@ -2907,6 +2950,17 @@
         const tdE = el.closest('tr').querySelector('.ct-l__emp');
         if (tdE) tdE.innerHTML = celdaEmpaque(l, Number(el.getAttribute('data-i')), soloEmparejar() ? ' disabled' : '');
       }
+      // 590 · «Faltó»: nota debajo, Créditos disponibles y costo por unidad al momento
+      if (campo === 'faltante' || campo === 'cantidad') {
+        const tr = el.closest('tr');
+        const fin = tr.querySelector('input[data-campo="faltante"]');
+        if (fin) fin.classList.toggle('ct-in--revisar', faltaEstado(l) === 'mal');
+        const nb = tr.querySelector('.ct-falta-box');
+        if (nb) nb.innerHTML = notaFalta(l);
+        pintarCreditos();
+      }
+      if (campo === 'faltante') { repintarCostos(); pintarTotalesRec(); }
+      if (campo === 'costo' && faltaDe(l) > 0) pintarCreditos();
       if (campo === 'cantidad' || campo === 'costo' || campo === 'itbis' || campo === 'empaque' || campo === 'codigo' || campo === 'descripcion') {
         const tr = el.closest('tr');
         const td = tr.querySelector('.ct-l__imp');

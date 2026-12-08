@@ -218,6 +218,13 @@ label.ct-ncf-lbl { color: #ea580c; }
 .ct-chk--si.ct-chk--on { border-color: #2e8b3e; background: #e9f6ee; color: #2e8b3e; }
 .ct-chk--no:hover:not(:disabled) { border-color: #d32f2f; color: #d32f2f; background: #fdecea; }
 .ct-chk:disabled { cursor: not-allowed; opacity: .6; }
+/* 590 · Al lado de la X: cantidad que faltó (llegó solo una parte) */
+.ct-norec-box { display: inline-flex; align-items: center; gap: 6px; }
+.ct-in.ct-in--falta { width: 64px; text-align: right; padding: 6px 6px; font-size: .82rem; }
+.ct-in--falta:not(:placeholder-shown) { border-color: #e7a19a; background: #fff7f6; color: #9b2c1f; font-weight: 700; }
+.ct-falta-box:empty { display: none; }
+.ct-falta-nota { display: block; margin-top: 3px; font-size: .68rem; color: #b42318; white-space: nowrap; text-align: left; font-weight: 600; }
+.ct-falta-nota--mal { color: #a15c00; }
 .ct-creditos { margin-top: 16px; border: 1px solid #f3c9c5; background: #fff7f6; border-radius: 10px; padding: 12px 14px; }
 .ct-creditos[hidden] { display: none; }
 .ct-creditos__tit { margin: 0 0 8px; font-size: .95rem; color: #9b2c1f; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
