@@ -35,6 +35,18 @@ let _gpsDetectedCity    = '';
 // 589 · mapa del punto de entrega
 let _locMapa = null, _locMarca = null, _locCapaZona = null, _locLeafletProm = null;
 
+// 591 · GPS que NUNCA se queda «Obteniendo tu ubicación…» para siempre.
+//   El tiempo de espera del navegador no corre mientras el teléfono pregunta
+//   el permiso, y en algunos iPhone (o en la app sin permiso declarado) el GPS
+//   no contesta nunca. Ahora hay un reloj PROPIO: a los 20 s se para, se avisa
+//   y el cliente marca el punto tocando el mapa (el pedido no se pierde).
+//   Se toma primero una posición aproximada (wifi/antenas) y se afina con el
+//   GPS: sirve la primera con precisión ≤ 60 m o la mejor a los 9 s.
+const LOC_GPS = { espera: 20000, buena: 9000, precisa: 60, aviso: 6000, nominatim: 8000, dudosa: 150 };
+let _locGpsIntento = 0;     // cada intento tiene su número: los viejos se ignoran
+let _locGpsWatch   = null;
+let _locGpsTimers  = [];
+
 // ═══════════════════════════════════════════════════════════════════════════════
 //  TELÉFONO — máscara 809-696-1013
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -76,6 +88,7 @@ function _locBindPhoneMask(input) {
  * @param {boolean}  forceOpen — si true, no comprueba si ya tiene dirección
  */
 function openLocationModal(onConfirm, forceOpen = false) {
+  _locGpsIntento++; _locGpsParar();   // 591 · un GPS de antes no pisa este
   _gpsModalCallback = onConfirm || null;
   _gpsDetectedLat   = null;
   _gpsDetectedLng   = null;
@@ -129,6 +142,7 @@ function closeLocationModal() {
   const chk = document.getElementById('checkoutModal');
   document.body.style.overflow = (chk && !chk.classList.contains('hidden')) ? 'hidden' : '';
   _gpsModalCallback = null;
+  _locGpsIntento++; _locGpsParar();   // 591 · se deja de escuchar el GPS
 }
 
 /**
@@ -156,89 +170,197 @@ function requireAddressBeforeCheckout(onProceed) {
 //  PASO 1 — DETECTAR GPS
 // ═══════════════════════════════════════════════════════════════════════════════
 
-function locRequestGPS() {
-  if (!navigator.geolocation) {
-    _locSetStep('manual');
-    _locShowError('Tu navegador no soporta GPS. Ingresa tu dirección manualmente.');
-    return;
-  }
-
-  _locSetStep('loading');
-  document.getElementById('locStatusText').textContent = 'Obteniendo tu ubicación…';
-
-  navigator.geolocation.getCurrentPosition(
-    _onGPSSuccess,
-    _onGPSError,
-    { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-  );
+function _locEstadoGps(txt) {
+  const el = document.getElementById('locStatusText');
+  if (el) el.textContent = txt;
 }
 
-async function _onGPSSuccess(pos) {
-  const lat = pos.coords.latitude;
-  const lng = pos.coords.longitude;
-  _gpsDetectedLat = lat;
-  _gpsDetectedLng = lng;
+function _locGpsParar() {
+  if (_locGpsWatch !== null && navigator.geolocation) {
+    try { navigator.geolocation.clearWatch(_locGpsWatch); } catch (e) {}
+  }
+  _locGpsWatch = null;
+  _locGpsTimers.forEach(clearTimeout);
+  _locGpsTimers = [];
+}
 
-  document.getElementById('locStatusText').textContent = 'Ubicación detectada. Obteniendo dirección…';
+/* 'granted' | 'prompt' | 'denied' | 'desconocido' (sin esperar más de 1.5 s) */
+async function _locPermisoGps() {
+  try {
+    if (!navigator.permissions || !navigator.permissions.query) return 'desconocido';
+    const r = await Promise.race([
+      navigator.permissions.query({ name: 'geolocation' }),
+      new Promise(ok => setTimeout(() => ok(null), 1500)),
+    ]);
+    return (r && r.state) ? r.state : 'desconocido';
+  } catch (e) { return 'desconocido'; }
+}
 
-  // Reverse geocoding con Nominatim (gratuito, sin API key)
+/* En la app (Capacitor) se usa el GPS nativo si el plugin está instalado */
+function _locGpsNativo() {
+  try {
+    const C = window.Capacitor;
+    return (C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.Geolocation)
+      ? C.Plugins.Geolocation : null;
+  } catch (e) { return null; }
+}
+
+/* 591 · Lee el GPS. Resuelve { lat, lng, acc } o rechaza { code }:
+ *   1 = sin permiso · 2 = no disponible · 3 = se acabó el tiempo.
+ * Pase lo que pase, termina como mucho a los LOC_GPS.espera ms. */
+function _locLeerGps(intento) {
+  return new Promise((resolver, rechazar) => {
+    let mejor = null, fin = false;
+    const terminar = (ok, v) => {
+      if (fin) return;
+      fin = true;
+      _locGpsParar();
+      ok ? resolver(v) : rechazar(v);
+    };
+    const tomar = pos => {
+      if (fin || intento !== _locGpsIntento) return;
+      const c = pos && pos.coords;
+      if (!c) return;
+      const p = { lat: Number(c.latitude), lng: Number(c.longitude), acc: Number(c.accuracy) || null };
+      if (_locNum(p.lat) === null || _locNum(p.lng) === null) return;
+      if (!mejor || (p.acc || 1e9) < (mejor.acc || 1e9)) mejor = p;
+      if (mejor.acc !== null && mejor.acc <= LOC_GPS.precisa) terminar(true, mejor);
+    };
+    const fallo = err => {
+      if (err && err.code === 1) terminar(false, { code: 1 });
+      // 2 y 3: se sigue esperando hasta el límite (el GPS puede tardar en coger señal)
+    };
+    _locGpsTimers.push(setTimeout(() => { if (mejor) terminar(true, mejor); }, LOC_GPS.buena));
+    _locGpsTimers.push(setTimeout(() => terminar(!!mejor, mejor || { code: 3 }), LOC_GPS.espera));
+
+    const nat = _locGpsNativo();
+    if (nat) {
+      (async () => {
+        try {
+          if (nat.requestPermissions) {
+            const pr = await nat.requestPermissions();
+            if (pr && pr.location === 'denied') return terminar(false, { code: 1 });
+          }
+          tomar(await nat.getCurrentPosition({ enableHighAccuracy: true, timeout: LOC_GPS.espera - 2000, maximumAge: 30000 }));
+          if (mejor) terminar(true, mejor);
+        } catch (e) {
+          const m = String((e && (e.message || e)) || '').toLowerCase();
+          if (m.includes('denied') || m.includes('permission')) terminar(false, { code: 1 });
+        }
+      })();
+      return;
+    }
+    if (!navigator.geolocation) return terminar(false, { code: 2 });
+    try {
+      // GPS fino (sigue mandando posiciones hasta que se para)
+      _locGpsWatch = navigator.geolocation.watchPosition(tomar, fallo,
+        { enableHighAccuracy: true, timeout: LOC_GPS.espera, maximumAge: 30000 });
+      // aproximada y rápida (wifi / antenas) por si el GPS fino tarda
+      navigator.geolocation.getCurrentPosition(tomar, fallo,
+        { enableHighAccuracy: false, timeout: LOC_GPS.espera, maximumAge: 60000 });
+    } catch (e) { terminar(false, { code: 2 }); }
+  });
+}
+
+async function locRequestGPS() {
+  const intento = ++_locGpsIntento;
+  _locGpsParar();
+  _locHideError();
+  if (!navigator.geolocation && !_locGpsNativo()) {
+    _onGPSError({ code: 2 });
+    return;
+  }
+  _locSetStep('loading');
+  _locEstadoGps('Obteniendo tu ubicación…');
+
+  // Si el permiso ya está negado, se dice al momento (sin esperar 20 s)
+  if (!_locGpsNativo() && await _locPermisoGps() === 'denied') {
+    if (intento === _locGpsIntento) _onGPSError({ code: 1 });
+    return;
+  }
+  if (intento !== _locGpsIntento) return;
+  _locGpsTimers.push(setTimeout(() => {
+    if (intento === _locGpsIntento) _locEstadoGps('Buscando la señal del GPS… Si el teléfono pregunta, pulsa «Permitir».');
+  }, LOC_GPS.aviso));
+
+  try {
+    const p = await _locLeerGps(intento);
+    if (intento !== _locGpsIntento) return;
+    await _onGPSSuccess(p, intento);
+  } catch (err) {
+    if (intento !== _locGpsIntento) return;
+    _onGPSError(err);
+  }
+}
+
+/* 591 · Dirección de un punto (OpenStreetMap). Como mucho LOC_GPS.nominatim ms. */
+async function _locDireccionDe(lat, lng) {
+  const ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+  const t = ctrl ? setTimeout(() => ctrl.abort(), LOC_GPS.nominatim) : null;
   try {
     const res = await fetch(
       `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&addressdetails=1`,
-      { headers: { 'Accept-Language': 'es', 'User-Agent': 'CasaMota/1.0' } }
+      { headers: { 'Accept-Language': 'es' }, signal: ctrl ? ctrl.signal : undefined }
     );
+    if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
-
     const a = data.address || {};
-    // Construir dirección legible
     const road   = a.road || a.pedestrian || a.footway || a.street || '';
-    const num    = a.house_number || '';
     const barrio = a.suburb || a.neighbourhood || a.quarter || '';
-    const city   = a.city || a.town || a.village || a.municipality || a.county || '';
-    const state  = a.state || '';
+    const partes = [];
+    if (road)   partes.push(road + (a.house_number ? ' #' + a.house_number : ''));
+    if (barrio) partes.push(barrio);
+    const direccion = partes.join(', ') || String(data.display_name || '').split(',').slice(0, 2).join(',').trim();
+    const ciudad = a.city || a.town || a.village || a.municipality || a.county || a.state || '';
+    return { direccion, ciudad };
+  } finally { if (t) clearTimeout(t); }
+}
 
-    // Dirección: "Calle Principal #10, Barrio Norte" o lo que Nominatim devuelva
-    let addressParts = [];
-    if (road)   addressParts.push(road + (num ? ' #' + num : ''));
-    if (barrio) addressParts.push(barrio);
-    const fullAddress = addressParts.join(', ') || data.display_name.split(',').slice(0,2).join(',').trim();
+/* p = { lat, lng, acc } · 591: el punto se marca en el mapa PRIMERO; la
+ * dirección escrita llega después (y si no llega, el punto ya está puesto). */
+async function _onGPSSuccess(p, intento) {
+  const lat = p.lat, lng = p.lng;
+  _locShowMap(lat, lng);
+  _gpsDetectedAddress = '';
+  _gpsDetectedCity    = '';
+  const usar = document.getElementById('locUsarDirBtn');
+  if (usar) usar.hidden = true;
+  _locSetStep('loading');
+  _locEstadoGps('Ubicación detectada. Buscando la dirección…');
 
-    _gpsDetectedAddress = fullAddress;
-    _gpsDetectedCity    = city || state;
+  let dir = null;
+  try { dir = await _locDireccionDe(lat, lng); } catch (e) { dir = null; }
+  if (intento !== undefined && intento !== _locGpsIntento) return;
+  _locSetStep('detected');
 
-    // Rellenar campos
+  const avisos = [];
+  if (dir && dir.direccion) {
+    _gpsDetectedAddress = dir.direccion;
+    _gpsDetectedCity    = dir.ciudad || '';
     const addrInput = document.getElementById('locAddressInput');
     const cityInput = document.getElementById('locCityInput');
-    if (addrInput) addrInput.value = fullAddress;
-    if (cityInput) cityInput.value = _gpsDetectedCity;
-
-    // Mostrar mapa
-    _locShowMap(lat, lng);
-    _locSetStep('detected');
-    _locHideError();
-    const usar = document.getElementById('locUsarDirBtn');
-    if (usar) usar.hidden = true;
-
-  } catch(e) {
-    // Nominatim falló — rellenar con coordenadas y dejar que edite
-    _gpsDetectedAddress = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-    _gpsDetectedCity    = '';
-    const addrInput = document.getElementById('locAddressInput');
-    if (addrInput) addrInput.value = _gpsDetectedAddress;
-    _locShowMap(lat, lng);
-    _locSetStep('detected');
-    _locShowError('No se pudo obtener la dirección exacta. Por favor edítala manualmente.');
+    if (addrInput) addrInput.value = dir.direccion;
+    if (cityInput && dir.ciudad) cityInput.value = dir.ciudad;
+  } else {
+    avisos.push('Tu punto quedó marcado en el mapa, pero no encontramos el nombre de la calle: escribe la dirección.');
   }
+  if (p.acc && p.acc > LOC_GPS.dudosa) {
+    avisos.push(`El GPS solo da una precisión de unos ${Math.round(p.acc)} m: revisa que el punto esté en el lugar de entrega y arrástralo si hace falta.`);
+  }
+  if (avisos.length) _locShowError(avisos.join(' '));
+  else _locHideError();
 }
 
 function _onGPSError(err) {
-  _locSetStep('manual');
+  _locGpsParar();
+  _locSetStep('manual');   // el botón vuelve a salir para intentarlo otra vez
   const msgs = {
-    1: 'Permiso de ubicación denegado. Por favor ingresa tu dirección manualmente.',
-    2: 'No se pudo obtener tu ubicación. Ingresa tu dirección manualmente.',
-    3: 'La solicitud de ubicación tardó demasiado. Ingresa tu dirección manualmente.',
+    1: 'No diste permiso de ubicación. Toca en el mapa el lugar de entrega, o actívala en Ajustes › Privacidad › Localización y vuelve a intentarlo.',
+    2: 'Este teléfono no deja leer el GPS. Toca en el mapa el lugar de entrega o arrastra el punto.',
+    3: 'No pudimos leer el GPS de tu teléfono (sin señal o tardó demasiado). Toca en el mapa el lugar de entrega o arrastra el punto. También puedes volver a intentarlo.',
   };
-  _locShowError(msgs[err.code] || 'Error de GPS. Ingresa tu dirección manualmente.');
+  _locShowError(msgs[err && err.code] || msgs[3]);
+  document.getElementById('locMapWrap')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -510,19 +632,7 @@ async function locUsarDireccionDelPunto() {
   if (_locNum(_gpsDetectedLat) === null || !btn) return;
   btn.disabled = true;
   try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?lat=${_gpsDetectedLat}&lon=${_gpsDetectedLng}&format=json&addressdetails=1`,
-      { headers: { 'Accept-Language': 'es' } }
-    );
-    const data = await res.json();
-    const a = data.address || {};
-    const road = a.road || a.pedestrian || a.footway || a.street || '';
-    const partes = [];
-    if (road) partes.push(road + (a.house_number ? ' #' + a.house_number : ''));
-    const barrio = a.suburb || a.neighbourhood || a.quarter || '';
-    if (barrio) partes.push(barrio);
-    const dir = partes.join(', ') || String(data.display_name || '').split(',').slice(0, 2).join(',').trim();
-    const ciudad = a.city || a.town || a.village || a.municipality || a.county || a.state || '';
+    const { direccion: dir, ciudad } = await _locDireccionDe(_gpsDetectedLat, _gpsDetectedLng);   // 591
     if (dir) document.getElementById('locAddressInput').value = dir;
     if (ciudad) document.getElementById('locCityInput').value = ciudad;
     btn.hidden = true;
