@@ -42,7 +42,7 @@ let _locMapa = null, _locMarca = null, _locCapaZona = null, _locLeafletProm = nu
 //   y el cliente marca el punto tocando el mapa (el pedido no se pierde).
 //   Se toma primero una posición aproximada (wifi/antenas) y se afina con el
 //   GPS: sirve la primera con precisión ≤ 60 m o la mejor a los 9 s.
-const LOC_GPS = { espera: 20000, buena: 9000, precisa: 60, aviso: 6000, nominatim: 8000, dudosa: 150 };
+const LOC_GPS = { espera: 15000, buena: 9000, precisa: 60, aviso: 5000, nominatim: 8000, dudosa: 150 };
 let _locGpsIntento = 0;     // cada intento tiene su número: los viejos se ignoran
 let _locGpsWatch   = null;
 let _locGpsTimers  = [];
@@ -197,6 +197,24 @@ async function _locPermisoGps() {
 }
 
 /* En la app (Capacitor) se usa el GPS nativo si el plugin está instalado */
+/* 592 · Dónde corre la tienda: app de iPhone, Safari de iPhone, Android u ordenador */
+function _locEntorno() {
+  let app = false;
+  try { app = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()); } catch (e) {}
+  const ua = navigator.userAgent || '';
+  const ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  return { app, ios, android: /Android/i.test(ua) };
+}
+
+/* 592 · «Cancelar» bajo el spinner: el cliente no se queda esperando */
+function locCancelarGPS() {
+  _locGpsIntento++;
+  _locGpsParar();
+  _locSetStep('manual');
+  _locShowError('Búsqueda cancelada. Toca en el mapa el lugar de entrega o arrastra el punto.');
+  document.getElementById('locMapWrap')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
 function _locGpsNativo() {
   try {
     const C = window.Capacitor;
@@ -210,7 +228,7 @@ function _locGpsNativo() {
  * Pase lo que pase, termina como mucho a los LOC_GPS.espera ms. */
 function _locLeerGps(intento) {
   return new Promise((resolver, rechazar) => {
-    let mejor = null, fin = false;
+    let mejor = null, fin = false, respondio = false;   // 592 · ¿el teléfono contestó algo?
     const terminar = (ok, v) => {
       if (fin) return;
       fin = true;
@@ -219,6 +237,7 @@ function _locLeerGps(intento) {
     };
     const tomar = pos => {
       if (fin || intento !== _locGpsIntento) return;
+      respondio = true;
       const c = pos && pos.coords;
       if (!c) return;
       const p = { lat: Number(c.latitude), lng: Number(c.longitude), acc: Number(c.accuracy) || null };
@@ -227,11 +246,14 @@ function _locLeerGps(intento) {
       if (mejor.acc !== null && mejor.acc <= LOC_GPS.precisa) terminar(true, mejor);
     };
     const fallo = err => {
+      respondio = true;
       if (err && err.code === 1) terminar(false, { code: 1 });
       // 2 y 3: se sigue esperando hasta el límite (el GPS puede tardar en coger señal)
     };
     _locGpsTimers.push(setTimeout(() => { if (mejor) terminar(true, mejor); }, LOC_GPS.buena));
-    _locGpsTimers.push(setTimeout(() => terminar(!!mejor, mejor || { code: 3 }), LOC_GPS.espera));
+    // 592 · code 4 = el teléfono no contestó NADA (ni pidió permiso): suele ser
+    // la ubicación apagada para Safari o la app sin permiso de ubicación
+    _locGpsTimers.push(setTimeout(() => terminar(!!mejor, mejor || { code: respondio ? 3 : 4 }), LOC_GPS.espera));
 
     const nat = _locGpsNativo();
     if (nat) {
@@ -354,10 +376,24 @@ async function _onGPSSuccess(p, intento) {
 function _onGPSError(err) {
   _locGpsParar();
   _locSetStep('manual');   // el botón vuelve a salir para intentarlo otra vez
+  const E = _locEntorno();
+  // 592 · cómo activar la ubicación según el teléfono
+  const ajustes = E.app && E.ios
+    ? 'Para usar el GPS: Ajustes › Casa Mota › Ubicación › «Al usar la app».'
+    : E.ios
+      ? 'Para usar el GPS: Ajustes › Privacidad y seguridad › Localización (activada) › Sitios web de Safari › «Al usar la app».'
+      : E.android
+        ? 'Para usar el GPS: activa la Ubicación del teléfono y permite la ubicación para este sitio en el navegador.'
+        : 'Para usar el GPS: permite la ubicación para este sitio en el navegador.';
   const msgs = {
-    1: 'No diste permiso de ubicación. Toca en el mapa el lugar de entrega, o actívala en Ajustes › Privacidad › Localización y vuelve a intentarlo.',
+    1: `No diste permiso de ubicación. Toca en el mapa el lugar de entrega. ${ajustes}`,
     2: 'Este teléfono no deja leer el GPS. Toca en el mapa el lugar de entrega o arrastra el punto.',
     3: 'No pudimos leer el GPS de tu teléfono (sin señal o tardó demasiado). Toca en el mapa el lugar de entrega o arrastra el punto. También puedes volver a intentarlo.',
+    // 592 · en la app de iPhone sin permiso declarado no existe «Ajustes › Casa Mota › Ubicación»:
+    // no se manda al cliente a buscar algo que no está
+    4: E.app && E.ios
+      ? 'No pudimos leer el GPS. Toca en el mapa el lugar de entrega o arrastra el punto hasta tu casa.'
+      : `Tu teléfono no respondió a la petición de ubicación. Toca en el mapa el lugar de entrega o arrastra el punto. ${ajustes}`,
   };
   _locShowError(msgs[err && err.code] || msgs[3]);
   document.getElementById('locMapWrap')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
