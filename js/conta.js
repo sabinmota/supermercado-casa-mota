@@ -2593,11 +2593,15 @@
   /* 568 · PROVEEDOR detectado por la IA. Se busca en la lista de proveedores:
    * 1) por RNC (solo dígitos: «1-01-01938-7» = «101019387»); 2) si no, por
    * nombre (sin tildes, puntuación ni S.R.L./S.A./C. por A.), y solo si hay UN
-   * único candidato. Nunca se elige al cliente (nuestro RNC). Si el empleado
-   * ya había elegido otro, manda la factura cuando casa por RNC; por nombre
-   * solo rellena si estaba vacío. En edición el proveedor está fijo.
+   * único candidato. Nunca se elige al cliente (nuestro RNC). 593 · El
+   * proveedor detectado SE ELIGE SIEMPRE (por RNC o por nombre), aunque
+   * hubiera otro elegido; el empleado lo cambia si no es. En edición el
+   * proveedor está fijo (solo se avisa).
    * Devuelve el texto del aviso (o '' si no hay nada que decir). */
   const soloDigitos = v => String(v || '').replace(/\D/g, '');
+  // 593 · RNC del propio supermercado (1-13-01137-5): nunca identifica a un proveedor
+  // (hay fichas de proveedores que lo tienen puesto por error)
+  const RNC_PROPIO = '113011375';
   const LEGALES = /\b(s\s*r\s*l|s\s*a\s*s|s\s*a|e\s*i\s*r\s*l|c\s*(x|por)\s*a|srl|sas|sa|eirl|cxa|inc|ltd|ltda|corp|cia|y|de|del|la|las|los|el)\b/g;
   function nombreClave(s) {
     return norm(String(s || '')).replace(/[^a-z0-9ñ ]+/g, ' ').replace(LEGALES, ' ').replace(/\s+/g, ' ').trim();
@@ -2605,7 +2609,7 @@
   function buscarProveedor(det, rncCliente) {
     if (!det) return null;
     const rnc = soloDigitos(det.rnc);
-    if (rnc && rnc !== soloDigitos(rncCliente)) {
+    if (rnc && rnc !== soloDigitos(rncCliente) && rnc !== RNC_PROPIO) {
       const p = S.prov.find(x => soloDigitos(x.rnc) === rnc);
       if (p) return { p, por: 'rnc' };
     }
@@ -2624,11 +2628,18 @@
     return cand.length === 1 ? { p: cand[0], por: 'nombre' } : null;
   }
   function elegirProveedorIa(det, rncCliente) {
-    if (!det || S.edit) return '';
+    if (!det) return '';
     const sel = $('ctRecProv');
     if (!sel) return '';
     const quien = `${esc(det.nombre || 'sin nombre')}${det.rnc ? ' · RNC ' + esc(det.rnc) : ''}`;
     const r = buscarProveedor(det, rncCliente);
+    // 593 · En edición el proveedor está fijo (se cambia con «Cambiar proveedor»): solo se avisa
+    if (S.edit) {
+      if (r && String(sel.value) !== String(r.p.id)) {
+        return `<i class="fas fa-triangle-exclamation"></i> La IA cree que la factura es de <b>${esc(r.p.nombre)}</b>, pero esta recepción está guardada con otro proveedor: si es así, usa «Cambiar proveedor».`;
+      }
+      return '';
+    }
     if (!r) {
       return `<i class="fas fa-triangle-exclamation"></i> La factura es de <b>${quien}</b>, que <b>no está en tus proveedores</b>` +
         (sel.value ? ': revisa el proveedor elegido.' : ': créalo en «Proveedores» o elige el proveedor a mano.');
@@ -2637,9 +2648,9 @@
     if (String(antes) === String(r.p.id)) {
       return `<i class="fas fa-truck"></i> Proveedor de la factura: <b>${esc(r.p.nombre)}</b> (coincide con el elegido).`;
     }
-    if (antes && r.por !== 'rnc') {
-      return `<i class="fas fa-triangle-exclamation"></i> La IA cree que la factura es de <b>${esc(r.p.nombre)}</b> (por el nombre), pero está elegido otro proveedor: revísalo.`;
-    }
+    /* 593 · Pedido del dueño: el proveedor que la IA detecta en la factura SE
+     * ELIGE SIEMPRE (también por el nombre y aunque hubiera otro elegido).
+     * Si no es el correcto, el empleado lo cambia arriba. */
     sel.value = String(r.p.id);
     const prev = antes ? provPorId(antes) : null;
     return `<i class="fas fa-truck"></i> Proveedor elegido por la IA: <b>${esc(r.p.nombre)}</b> ` +
@@ -2738,7 +2749,9 @@
     // 557 · el e-NCF va a SU campo (antes se escribía en Notas)
     if (f.ncf && !$('ctRecNcf').value.trim()) $('ctRecNcf').value = limpiarNcf(f.ncf).slice(0, 20);
     // 568 · proveedor detectado ANTES de emparejar (las referencias son por proveedor)
+    const provAntes = $('ctRecProv')?.value || '';
     const provIa = elegirProveedorIa(f.proveedor, f.cliente_rnc);
+    const provCambio = ($('ctRecProv')?.value || '') !== provAntes;   // 593
     autoProntoPago('rec');   // 573 · el proveedor puesto por la IA también llena el pronto pago
 
     const nuevas = lineas.map(x => ({
@@ -2771,6 +2784,10 @@
     } else {
       S.lineas = nuevas;
     }
+    // 593 · si la IA cambió el proveedor, las líneas que ya estaban se recalculan
+    // con el nuevo (ITBIS calculado y referencias del proveedor), igual que al
+    // cambiarlo a mano en la lista
+    if (provCambio) S.lineas.forEach(l => { if (!nuevas.includes(l)) { itbisAutoLinea(l); autoEmparejar(l); } });
     S.origen = 'ia';
     const emp = nuevas.filter(l => l.producto_id).length;
     const faltan = nuevas.filter(l => !(num(l.cantidad) > 0) || l.costo === '').length;
