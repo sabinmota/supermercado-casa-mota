@@ -1541,8 +1541,38 @@
    * escribe el ITBIS a mano, manda lo suyo. Las de NO GRAVADO van con 0. */
   function itbisAutoLinea(l) {
     if (!l || !l.itbisAuto) return;
-    const t = Number(l.tasa) > 0 ? Number(l.tasa) : 18;
+    const t = Number(l.tasa) >= 0 && l.tasa !== '' && l.tasa != null ? Number(l.tasa) : 18;   // 594 · 0 % vale
     l.itbis = String(r2(importe(l) * (1 - descInvisible() / 100) * t / 100));
+  }
+
+  /* 594 · ITBIS escrito en PORCENTAJE («16%», «18 %», «16,5%»): hay proveedores
+   * que imprimen la tasa de cada artículo y no el monto. Se calcula igual que el
+   * ITBIS de las facturas GRAVADO (575): importe × (1 − descuento invisible) ×
+   * tasa, y sigue al importe si cambian cantidad o precio. Lo que se guarda es
+   * el monto. Devuelve true si el texto era un porcentaje válido (0–100). */
+  function itbisPorcentaje(l, valor) {
+    const m = String(valor == null ? '' : valor).trim().match(/^(\d+(?:[.,]\d+)?)\s*%$/);
+    if (!m) return false;
+    const t = Number(m[1].replace(',', '.'));
+    if (!(t >= 0 && t <= 100)) return false;
+    Object.assign(l, { exenta: false, itbisCero: false, itbisAuto: true, itbisPct: true, tasa: t });
+    itbisAutoLinea(l);
+    return true;
+  }
+
+  /* Nota bajo el ITBIS de la línea (de dónde sale el monto) */
+  function notaItbis(l) {
+    if (l.exenta) return '<small class="ct-cu-nota">exenta (no gravado)</small>';
+    if (l.itbisCero) return '<small class="ct-cu-nota ct-itb-cero" title="El pie de la factura no trae ITBIS y las líneas suman el total">sin ITBIS en la factura</small>';
+    if (l.itbisAuto) {
+      const d = descInvisible();
+      if (l.itbisPct) {   // 594
+        return `<small class="ct-cu-nota ct-itb-auto" title="Escribiste ${esc(l.tasa)} %: ITBIS = importe${d ? ` × (1 − ${d} % invisible)` : ''} × ${esc(l.tasa)} %. Si cambias la cantidad o el precio, se recalcula solo.">${esc(l.tasa)} % del importe</small>`;
+      }
+      return `<small class="ct-cu-nota ct-itb-auto" title="La factura solo dice GRAVADO: ITBIS = importe × (1 − descuento invisible) × ${esc(l.tasa)} %">${esc(l.tasa)} % calculado</small>`;
+    }
+    if (l.precioIncl) return '<small class="ct-cu-nota" title="El precio impreso ya traía el ITBIS: se separó en base + ITBIS">precio con ITBIS</small>';
+    return '';
   }
 
   function descInvisible() {
@@ -1696,7 +1726,7 @@
         <td class="n"><input class="ct-in ct-in--num${l.iaNota === 'revisar' ? ' ct-in--revisar' : ''}" data-campo="cantidad" data-i="${i}" value="${esc(l.cantidad)}" inputmode="decimal" placeholder="0"${dis} />${notaCantidad(l)}</td>
         <td class="n"><input class="ct-in ct-in--num" data-campo="costo" data-i="${i}" value="${esc(l.costo)}" inputmode="decimal" placeholder="0.00"${dis} />${l.desc > 0 ? `<small class="ct-cu-nota ct-desc-nota" title="Descuento de la factura ya restado de este precio (antes del ITBIS)">desc. − ${money(l.desc)}</small>` : ''}</td>
         <td class="n ct-l__imp">${money(importe(l))}</td>
-        <td class="n"><input class="ct-in ct-in--itb" data-campo="itbis" data-i="${i}" value="${esc(l.itbis)}" inputmode="decimal" placeholder="—" title="ITBIS impreso de la línea (0 solo si es exenta)"${dis} />${l.exenta ? '<small class="ct-cu-nota">exenta (no gravado)</small>' : l.itbisCero ? '<small class="ct-cu-nota ct-itb-cero" title="El pie de la factura no trae ITBIS y las líneas suman el total">sin ITBIS en la factura</small>' : l.itbisAuto ? `<small class="ct-cu-nota ct-itb-auto" title="La factura solo dice GRAVADO: ITBIS = importe × (1 − descuento invisible) × ${esc(l.tasa)} %">${esc(l.tasa)} % calculado</small>` : (l.precioIncl ? '<small class="ct-cu-nota" title="El precio impreso ya traía el ITBIS: se separó en base + ITBIS">precio con ITBIS</small>' : '')}</td>
+        <td class="n"><input class="ct-in ct-in--itb" data-campo="itbis" data-i="${i}" value="${esc(l.itbis)}" inputmode="decimal" placeholder="RD$ o %" title="ITBIS de la línea: el monto en RD$ (ej. 2520) o el porcentaje con % (ej. 16% o 18%). 0 solo si es exenta."${dis} />${notaItbis(l)}</td>
         <td class="n ct-l__emp">${celdaEmpaque(l, i, dis)}</td>
         <td class="n ct-l__cu">${celdaCostoUnidad(l)}</td>
         <td>${dis ? '' : `<button type="button" class="action-btn action-btn-del" data-act="quitar" data-i="${i}" title="Quitar línea"><i class="fas fa-trash"></i></button>`}</td>
@@ -2949,9 +2979,15 @@
         el.parentElement.querySelector('.ct-cant-nota')?.remove();
       }
       if (campo === 'itbis') {
-        l.exenta = false;   // 565 · el ITBIS escrito a mano manda
-        if (l.itbisAuto) { l.itbisAuto = false; el.parentElement.querySelector('.ct-itb-auto')?.remove(); }   // 575
-        if (l.itbisCero) { l.itbisCero = false; el.parentElement.querySelector('.ct-itb-cero')?.remove(); }   // 576
+        // 594 · «16%» / «18 %» → se calcula el monto con esa tasa (y sigue al importe)
+        if (itbisPorcentaje(l, el.value)) {
+          el.value = l.itbis;
+        } else {
+          // 565/575/576 · el monto escrito a mano manda
+          l.exenta = false; l.itbisAuto = false; l.itbisPct = false; l.itbisCero = false;
+        }
+        el.parentElement.querySelectorAll('small.ct-cu-nota').forEach(n => n.remove());
+        el.insertAdjacentHTML('afterend', notaItbis(l));
       }
       // 575 · ITBIS calculado: sigue al importe
       if ((campo === 'cantidad' || campo === 'costo') && l.itbisAuto) {
