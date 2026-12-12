@@ -2531,8 +2531,19 @@
       }
       if (res.status === 429 && !(j && j.diario) && intento < MAX_REINTENTOS) {
         const seg = Math.min(120, Math.max(1, Number(j && j.espera) || Number(res.headers.get('Retry-After')) || 15));
-        await esperarIa(seg, `DeepSeek está ocupado${txt}.`);
+        // 595 · el lector dice el motivo (DeepSeek ocupado, fallo pasajero, sin tiempo…)
+        await esperarIa(seg, (j && j.error) ? String(j.error).replace(/\s*Se vuelve a intentar.*$/, '') + txt : `DeepSeek está ocupado${txt}.`);
         continue;
+      }
+      /* 595 · 502/503/504/52x SIN respuesta del lector = Cloudflare cortó la
+       * petición (DeepSeek tardó demasiado o falló por dentro). Es pasajero:
+       * se reintenta sola 2 veces antes de rendirse. */
+      if (!(j && j.error) && res.status >= 500 && intento < 2) {
+        await esperarIa(10, `El lector no contestó a tiempo (${res.status})${txt}.`);
+        continue;
+      }
+      if (!(j && j.error) && res.status >= 500) {
+        throw new Error(`El lector de facturas no contestó (${res.status}) después de 3 intentos: DeepSeek está tardando demasiado o tiene problemas ahora mismo. Prueba en unos minutos, con una foto más clara o con la factura en dos fotos. También puedes meter las líneas a mano.`);
       }
       throw new Error((j && j.error) || `El lector de facturas no respondió (${res.status}).`);
     }

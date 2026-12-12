@@ -50,6 +50,13 @@ const SB_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsIn
 const DEEPSEEK_TIMEOUT_MS = 90_000;
 const DEEPSEEK_MAX_TOKENS = 8192;
 const DEEPSEEK_ESPERA_S   = 20;   // ocupado / saturado → el panel reintenta solo tras esta espera
+/* 595 · Cloudflare corta la petición del panel si pasa de ~100 s (502/524 SIN
+ * respuesta del lector: el panel solo podía decir «no respondió (502)»). Los
+ * dos intentos (modo JSON y sin él) juntos no pasan de 85 s, y el segundo solo
+ * se hace si quedan al menos 20 s. */
+const PRESUPUESTO_MS   = 85_000;
+const MIN_SEGUNDO_MS   = 20_000;
+const ESPERA_FALLO_S   = 10;     // DeepSeek con error 5xx → el panel reintenta solo
 function modeloDeepseek(env) {
   const m = String(env.DEEPSEEK_MODEL || '').trim();
   return /^[A-Za-z0-9._:\/-]{2,80}$/.test(m) ? m : 'deepseek-chat';
@@ -573,7 +580,7 @@ function repararCortado(s) {
 }
 
 /* 588 · Una llamada a DeepSeek (modoJson = pedir respuesta en modo JSON). */
-async function llamarDeepseek(env, imagen, aviso, modoJson) {
+async function llamarDeepseek(env, imagen, aviso, modoJson, tiempoMs) {
   const cuerpo = {
     model: modeloDeepseek(env),
     temperature: 0,
@@ -591,7 +598,7 @@ async function llamarDeepseek(env, imagen, aviso, modoJson) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.DEEPSEEK_API_KEY}` },
     body: JSON.stringify(cuerpo),
-    signal: AbortSignal.timeout(DEEPSEEK_TIMEOUT_MS),
+    signal: AbortSignal.timeout(Math.max(5_000, Math.min(DEEPSEEK_TIMEOUT_MS, tiempoMs || DEEPSEEK_TIMEOUT_MS))),
   });
 }
 
@@ -608,8 +615,19 @@ export function onRequestGet(context) {
   });
 }
 
-/** POST /api/factura-ia — { imagen: "data:image/jpeg;base64,..." } */
+/** POST /api/factura-ia — { imagen: "data:image/jpeg;base64,..." }
+ * 595 · Pase lo que pase, contesta SIEMPRE con JSON y el motivo (antes un
+ * fallo interno salía como una página de error de Cloudflare sin explicación). */
 export async function onRequestPost(context) {
+  try {
+    return await atender(context);
+  } catch (e) {
+    const msg = String((e && (e.message || e)) || 'sin detalle').replace(/\s+/g, ' ').slice(0, 160);
+    return json({ ok: false, error: `El lector de facturas falló por dentro (${msg}). Vuelve a pulsar «Analizar con IA»; si sigue, mete las líneas a mano.` }, 500);
+  }
+}
+
+async function atender(context) {
   const { request, env } = context;
 
   if (!env || !env.DEEPSEEK_API_KEY) {
@@ -682,15 +700,21 @@ export async function onRequestPost(context) {
  * Ocupado (429/503) → status 429 + espera: el panel reintenta solo. */
 async function probarDeepseek(env, imagen, aviso) {
   const modelo = modeloDeepseek(env);
+  const fin = Date.now() + PRESUPUESTO_MS;   // 595
   let motivo = '';
   for (const modoJson of [true, false]) {
+    const queda = fin - Date.now();
+    if (!modoJson && queda < MIN_SEGUNDO_MS) {   // 595 · sin tiempo para el 2.º intento
+      return { ok: false, status: 429, espera: ESPERA_FALLO_S,
+        error: `DeepSeek no devolvió las líneas a tiempo (${motivo || 'sin respuesta legible'}). Se vuelve a intentar en ${ESPERA_FALLO_S} s.` };
+    }
     let res;
     try {
-      res = await llamarDeepseek(env, imagen, aviso, modoJson);
+      res = await llamarDeepseek(env, imagen, aviso, modoJson, queda);
     } catch (e) {
       const tarde = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
       return { ok: false, status: 504,
-        error: tarde ? 'DeepSeek tardó demasiado (más de 90 s). Prueba otra vez o con una foto más clara.' : 'No se pudo contactar con DeepSeek. Revisa la conexión y prueba otra vez.' };
+        error: tarde ? 'DeepSeek tardó demasiado. Prueba otra vez, con una foto más clara o con la factura en dos fotos.' : 'No se pudo contactar con DeepSeek. Revisa la conexión y prueba otra vez.' };
     }
     if (!res.ok) {
       const t = await res.text().catch(() => '');
@@ -709,6 +733,11 @@ async function probarDeepseek(env, imagen, aviso) {
           error: `DeepSeek está ocupado. Se vuelve a intentar en ${DEEPSEEK_ESPERA_S} s.` };
       }
       if (res.status === 413) return { ok: false, status: 413, error: 'La foto es demasiado grande para DeepSeek.' };
+      // 595 · DeepSeek con un fallo suyo (500/502/504): es pasajero → el panel reintenta solo
+      if (res.status >= 500) {
+        return { ok: false, status: 429, espera: ESPERA_FALLO_S,
+          error: `DeepSeek tuvo un fallo (${res.status}). Se vuelve a intentar en ${ESPERA_FALLO_S} s.` };
+      }
       if (/(image|vision|multimodal|image_url|unknown variant|content.*(type|part))/i.test(msg)) {
         return { ok: false, status: 502, error: `El modelo «${modelo}» de DeepSeek no admite imágenes: pon en DEEPSEEK_MODEL (Cloudflare) uno que lea fotos.` };
       }
