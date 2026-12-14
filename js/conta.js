@@ -2360,7 +2360,7 @@
         if (esPdf(f)) {   // 580 · cada página del PDF entra como una página más
           iaEstado('<i class="fas fa-spinner fa-spin"></i> Convirtiendo el PDF en páginas…', 'info');
           const r = await pdfAPaginas(f, sitio);
-          r.paginas.forEach(src => S.paginas.push({ src, res: null }));
+          r.paginas.forEach(p => S.paginas.push({ src: p.src, texto: p.texto || '', res: null }));
           if (r.total > r.paginas.length) mal = `El PDF tiene ${r.total} páginas y solo cabían ${r.paginas.length} (máximo ${MAX_PAGINAS} por factura).`;
         } else {
           S.paginas.push({ src: await prepararFoto(f), res: null });
@@ -2456,6 +2456,39 @@
     return _pdfjs;
   }
   const esPdf = f => !!f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
+
+  /* 598 · TEXTO de una página de PDF, renglón por renglón (de arriba abajo) y,
+   * dentro del renglón, las columnas de izquierda a derecha separadas por « | ».
+   * Los PDF escaneados (solo foto) no traen texto → '' y se manda la foto.
+   * Si el texto es pobre (menos de 3 renglones con cifras) también se usa la foto. */
+  async function textoDePagina(pag) {
+    // sin juntar trozos cercanos: pdf.js uniría «80» y «CJ * 48» (dos columnas) en uno
+    const tc = await pag.getTextContent({ disableCombineTextItems: true });
+    const items = (tc.items || []).filter(it => it && typeof it.str === 'string' && it.str.trim());
+    if (!items.length) return '';
+    const filas = [];
+    items.forEach(it => {
+      const y = it.transform[5], x = it.transform[4];
+      const h = Math.max(1, Math.abs(it.height || it.transform[3] || 8));
+      let f = filas.find(r => Math.abs(r.y - y) <= Math.max(2, h * 0.45));
+      if (!f) { f = { y, h, celdas: [] }; filas.push(f); }
+      f.celdas.push({ x, fin: x + (it.width || 0), s: it.str.replace(/\s+/g, ' ').trim() });
+    });
+    filas.sort((a, b) => b.y - a.y);
+    const lineas = filas.map(f => {
+      f.celdas.sort((a, b) => a.x - b.x);
+      let txt = '', finAnt = null;
+      f.celdas.forEach(c => {
+        if (finAnt === null) txt = c.s;
+        // hueco de más de media letra = otra columna (un espacio normal mide ~0.28 de la letra)
+        else txt += (c.x - finAnt > f.h * 0.5 ? ' | ' : (c.x - finAnt > f.h * 0.12 ? ' ' : '')) + c.s;
+        finAnt = Math.max(finAnt === null ? c.fin : finAnt, c.fin);
+      });
+      return txt.trim();
+    }).filter(Boolean);
+    const conCifras = lineas.filter(l => /\d[\d,.]*\d/.test(l)).length;
+    return conCifras >= 3 ? lineas.join('\n').slice(0, 60000) : '';
+  }
   async function pdfAPaginas(file, max) {
     if (file.size > 30 * 1024 * 1024) throw new Error('El PDF es demasiado grande (máximo 30 MB).');
     const lib = await cargarPdfJs();
@@ -2480,7 +2513,10 @@
         const ctx = c.getContext('2d');
         ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
         await pag.render({ canvasContext: ctx, viewport: vp }).promise;
-        paginas.push(canvasAJpeg(c));
+        // 598 · si el PDF trae texto (facturas electrónicas), se manda el TEXTO a la IA
+        let texto = '';
+        try { texto = await textoDePagina(pag); } catch (e) { texto = ''; }
+        paginas.push({ src: canvasAJpeg(c), texto });
         pag.cleanup();
       }
       if (!paginas.length) throw new Error('El PDF no tiene páginas.');
@@ -2499,54 +2535,79 @@
     }
   }
 
-  /* Lee UNA página. Si DeepSeek está ocupado espera lo que pide el lector y
-   * reintenta sola (588: el lector solo usa DeepSeek). */
-  async function leerPagina(src, pagina, de) {
+  /* Lee UNA página (p = { src, texto }). Si la IA está ocupada espera lo que
+   * pide el lector y reintenta sola.
+   * 598 · lector = 'deepseek' (siempre por defecto) o 'groq' (SOLO si el
+   * empleado pulsa «Probar con la otra IA»). Si la página trae el TEXTO del
+   * PDF se manda el texto; si el lector no lo acepta, se manda la foto.
+   * Los errores llevan «respaldo»: true si tiene sentido ofrecer la otra IA. */
+  async function leerPagina(p, pagina, de, lector) {
+    const L = lector === 'groq' ? 'groq' : 'deepseek';
+    const N = L === 'groq' ? 'Groq (IA de respaldo)' : 'DeepSeek';
     const txt = de > 1 ? ` (página ${pagina} de ${de})` : '';
+    const fallo = (msg, respaldo) => Object.assign(new Error(msg), { respaldo: !!respaldo && L === 'deepseek' });
+    let conTexto = !!(p.texto && !p.sinTexto);
     for (let intento = 0; ; intento++) {
       if (S.iaCancelar) throw new Error('CANCELADO');
-      iaEstado(`<i class="fas fa-spinner fa-spin"></i> DeepSeek está leyendo la factura${txt}… (puede tardar hasta un minuto)`, 'info');
+      iaEstado(`<i class="fas fa-spinner fa-spin"></i> ${N} está leyendo ${conTexto ? 'el texto del PDF' : 'la factura'}${txt}… (puede tardar hasta un minuto)`, 'info');
       let res, j = null;
       try {
         res = await fetch('/api/factura-ia', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CM-Vale': vale() },
-          body: JSON.stringify({ imagen: src, pagina, de }),
+          body: JSON.stringify(Object.assign(conTexto ? { texto: p.texto } : { imagen: p.src }, { pagina, de, lector: L })),
         });
       } catch (e) {
         if (intento < 1) { await esperarIa(5, `No se pudo contactar con el lector${txt}.`); continue; }
-        throw new Error('No se pudo contactar con el lector de facturas. Revisa la conexión.');
+        throw fallo('No se pudo contactar con el lector de facturas. Revisa la conexión.', false);
       }
       try { j = await res.json(); } catch (e) { j = null; }
       /* 553d · 404/405 sin respuesta del lector = la Function no está publicada
        * en Cloudflare (Pages trata el POST como un fichero normal). */
       if ((res.status === 404 || res.status === 405) && !(j && j.error)) {
-        throw new Error(`El lector de facturas no está publicado todavía (${res.status}): falta subir functions/api/factura-ia.js.`);
+        throw fallo(`El lector de facturas no está publicado todavía (${res.status}): falta subir functions/api/factura-ia.js.`, false);
       }
       if (res.ok && j && j.ok) {   // 577 · qué modelo leyó la página · 588 aviso si la respuesta se cortó
         const fa = j.factura || {};
         fa._modelo = String(j.modelo || '').slice(0, 80);
         fa._avisoModelo = String(j.aviso_modelo || '').slice(0, 300);
+        fa._lector = j.lector === 'groq' || L === 'groq' ? 'groq' : 'deepseek';   // 598
         return fa;
       }
+      // 598 · el texto de esta página no sirve (vacío o enorme): se manda la foto
+      if (conTexto && j && j.usar_foto) { conTexto = false; p.sinTexto = true; intento--; continue; }
+      if (j && j.sin_respaldo) throw fallo(j.error, false);
       if (res.status === 429 && !(j && j.diario) && intento < MAX_REINTENTOS) {
         const seg = Math.min(120, Math.max(1, Number(j && j.espera) || Number(res.headers.get('Retry-After')) || 15));
-        // 595 · el lector dice el motivo (DeepSeek ocupado, fallo pasajero, sin tiempo…)
-        await esperarIa(seg, (j && j.error) ? String(j.error).replace(/\s*Se vuelve a intentar.*$/, '') + txt : `DeepSeek está ocupado${txt}.`);
+        // 595 · el lector dice el motivo (ocupado, fallo pasajero, sin tiempo…)
+        await esperarIa(seg, (j && j.error) ? String(j.error).replace(/\s*Se vuelve a intentar.*$/, '') + txt : `${N} está ocupado${txt}.`);
         continue;
       }
       /* 595 · 502/503/504/52x SIN respuesta del lector = Cloudflare cortó la
-       * petición (DeepSeek tardó demasiado o falló por dentro). Es pasajero:
+       * petición (la IA tardó demasiado o falló por dentro). Es pasajero:
        * se reintenta sola 2 veces antes de rendirse. */
       if (!(j && j.error) && res.status >= 500 && intento < 2) {
         await esperarIa(10, `El lector no contestó a tiempo (${res.status})${txt}.`);
         continue;
       }
       if (!(j && j.error) && res.status >= 500) {
-        throw new Error(`El lector de facturas no contestó (${res.status}) después de 3 intentos: DeepSeek está tardando demasiado o tiene problemas ahora mismo. Prueba en unos minutos, con una foto más clara o con la factura en dos fotos. También puedes meter las líneas a mano.`);
+        throw fallo(`El lector de facturas no contestó (${res.status}) después de 3 intentos: ${N} está tardando demasiado o tiene problemas ahora mismo. Prueba en unos minutos${conTexto ? '' : ', con una foto más clara o con la factura en dos fotos'}.`, true);
       }
-      throw new Error((j && j.error) || `El lector de facturas no respondió (${res.status}).`);
+      // 401/403 (sesión o permiso) y 400/413 (la página): la otra IA no lo arregla
+      const respaldo = ![400, 401, 403, 413].includes(res.status);
+      throw fallo((j && j.error) || `El lector de facturas no respondió (${res.status}).`, respaldo);
     }
+  }
+
+  /* 598 · ¿Hay IA de respaldo configurada? (GET /api/factura-ia, una vez) */
+  let _saludLector = null;
+  async function hayRespaldo() {
+    if (_saludLector) return _saludLector.respaldo !== false;
+    try {
+      const r = await fetch('/api/factura-ia', { headers: { 'X-CM-Vale': vale() } });
+      _saludLector = await r.json();
+      return _saludLector.respaldo !== false;   // sin el dato (lector viejo) → se ofrece igual
+    } catch (e) { return true; }
   }
 
   /* Junta las páginas: líneas en orden; número, fecha y e-NCF de la primera
@@ -2602,8 +2663,12 @@
     return f;
   }
 
-  async function analizarPaginas() {
+  /* 598 · lector = 'deepseek' (botón «Analizar con IA») o 'groq' (botón
+   * «Probar con la otra IA», que solo sale cuando DeepSeek falla). Las
+   * páginas ya leídas se conservan: solo se leen las que faltan. */
+  async function analizarPaginas(lector) {
     if (S.iaLeyendo || !S.paginas.length || soloEmparejar()) return;
+    const L = lector === 'groq' ? 'groq' : 'deepseek';
     /* 568 · Ya no hace falta elegir antes el proveedor: lo detecta la IA
      * (RNC y nombre del emisor) y se puede corregir a mano después. */
     S.iaLeyendo = true; S.iaCancelar = false;
@@ -2613,7 +2678,7 @@
       if (window.CasaMotaRefs) await window.CasaMotaRefs.cargar();
       for (let i = 0; i < N; i++) {
         const p = S.paginas[i];
-        if (!p.res) { p.res = await leerPagina(p.src, i + 1, N); pintarPaginas(); }
+        if (!p.res) { p.res = await leerPagina(p, i + 1, N, L); pintarPaginas(); }
       }
       aplicarLectura(unirPaginas(S.paginas.map(p => p.res)), N);   // 1 página también pasa por aquí (se compara con su pie)
     } catch (e) {
@@ -2622,7 +2687,15 @@
         ? ` ${plural(leidas, 'página ya leída se queda', 'páginas ya leídas se quedan')} en esta pantalla: al volver a pulsar «Analizar con IA» solo se leen las que faltan.`
         : '';
       if (e.message === 'CANCELADO') iaEstado(`<i class="fas fa-circle-info"></i> Lectura detenida.${guardadas}`, 'info');
-      else iaEstado(`<i class="fas fa-triangle-exclamation"></i> ${esc(e.message || 'No se pudo leer la factura.')}${guardadas} También puedes meter las líneas a mano.`, 'error');
+      else {
+        // 598 · DeepSeek falló: se OFRECE la otra IA (nunca entra sola)
+        const ofrecer = L === 'deepseek' && e.respaldo && await hayRespaldo();
+        const boton = ofrecer
+          ? `<div class="ct-ia__respaldo"><button type="button" class="btn-secondary ct-btn-sm" data-ia-respaldo="1"><i class="fas fa-life-ring"></i> Probar con la otra IA (Groq)</button>` +
+            `<small>Es <b>menos precisa</b> que DeepSeek${S.paginas.some(p => p.texto && !p.sinTexto) ? ' (con el texto del PDF lee mejor que con fotos)' : ''}: si la usas, revisa cada línea con la factura.</small></div>`
+          : '';
+        iaEstado(`<i class="fas fa-triangle-exclamation"></i> ${esc(e.message || 'No se pudo leer la factura.')}${guardadas} También puedes meter las líneas a mano.${boton}`, 'error');
+      }
     } finally {
       S.iaLeyendo = false; S.iaCancelar = false;
       pintarPaginas();
@@ -2850,11 +2923,16 @@
       (nCorr ? `<br><i class="fas fa-wrench"></i> <b>${plural(nCorr, 'cantidad corregida', 'cantidades corregidas')}</b> con los importes impresos en la factura (la IA había leído otra cosa, p. ej. el empaque «* 12»).` : '') +
       (nRev ? `<br><i class="fas fa-triangle-exclamation"></i> <b>${plural(nRev, 'cantidad', 'cantidades')} por revisar</b>: coincide${nRev === 1 ? '' : 'n'} con el empaque de la caja.` : '') +
       avisos.map(a => `<br><i class="fas fa-triangle-exclamation"></i> <b>${esc(a)}</b>`).join('');
-    iaEstado(`<i class="fas ${avisos.length || nRev ? 'fa-triangle-exclamation' : 'fa-circle-check'}"></i> La IA leyó <b>${plural(nuevas.length, 'línea', 'líneas')}</b>${pags}: ` +
+    // 598 · lectura (o parte) hecha con la IA de respaldo: aviso bien visible
+    const conGroq = (Array.isArray(f.modelos) ? f.modelos : []).some(m => /^Groq/.test(m));
+    const avisoGroq = conGroq
+      ? `<div class="ct-ia__groq"><i class="fas fa-life-ring"></i> <b>Leída con Groq (IA de respaldo): revísala línea por línea</b> con la factura — cantidades, precios, und/caja e ITBIS — antes de confirmar. Es menos precisa que DeepSeek.</div>`
+      : '';
+    iaEstado(`${avisoGroq}<i class="fas ${avisos.length || nRev || conGroq ? 'fa-triangle-exclamation' : 'fa-circle-check'}"></i> La IA leyó <b>${plural(nuevas.length, 'línea', 'líneas')}</b>${pags}: ` +
       `${emp} emparejada${emp === 1 ? '' : 's'} por referencia o código de barras, ${nuevas.length - emp} no emparejada${nuevas.length - emp === 1 ? '' : 's'}.` +
       `${faltan ? ` <b>${faltan} con cantidad o costo por completar.</b>` : ''}${pie}${extra} ` +
       (Array.isArray(f.modelos) && f.modelos.length ? `<br><small class="ct-gris"><i class="fas fa-robot"></i> Leída con ${esc(f.modelos.join(' y '))}</small>` : '') +   // 577
-      `<br><b>Revisa cada línea con las fotos antes de confirmar</b>: la IA puede equivocarse.`, avisos.length || nRev ? 'aviso' : 'ok');
+      `<br><b>Revisa cada línea con la factura antes de confirmar</b>: la IA puede equivocarse.`, avisos.length || nRev || conGroq ? 'aviso' : 'ok');
     pintarLineas();
     pintarTotalesRec();
   }
@@ -3048,7 +3126,11 @@
       agregarPaginas(files);
       ev.target.value = '';   // se suelta; se puede volver a elegir la misma foto
     });
-    $('ctIaAnalizar').addEventListener('click', analizarPaginas);
+    $('ctIaAnalizar').addEventListener('click', () => analizarPaginas('deepseek'));
+    // 598 · «Probar con la otra IA»: solo sale en el aviso cuando DeepSeek falla
+    $('ctIaEstado')?.addEventListener('click', ev => {
+      if (ev.target.closest('[data-ia-respaldo]')) analizarPaginas('groq');
+    });
     $('ctIaQuitarTodas').addEventListener('click', quitarTodas);
     $('ctIaMiniaturas').addEventListener('click', ev => {
       const q = ev.target.closest('[data-ia-quitar]');

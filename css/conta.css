@@ -121,6 +121,10 @@ label.ct-ncf-lbl { color: #ea580c; }
 .ct-ia__estado--ok    { background: #e9f6ee; color: #13603a; }
 .ct-ia__estado--aviso { background: #fff4e0; color: #7a4300; }   /* 562 · leyó, pero algo no cuadra */
 .ct-ia__estado--error { background: #fdecea; color: #8e1c12; }
+/* 598 · IA de respaldo (Groq): botón en el aviso de error y aviso de revisar la lectura */
+.ct-ia__respaldo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(142,28,18,.3); }
+.ct-ia__respaldo small { font-size: .76rem; color: #6b2a22; }
+.ct-ia__groq { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: #ffe2b8; border: 1px solid #e7a24a; color: #6b3600; font-size: .84rem; }
 /* 559 · Páginas de la factura (solo en memoria) + «Analizar con IA» */
 .ct-ia__paginas {
   display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: -6px 0 16px;
