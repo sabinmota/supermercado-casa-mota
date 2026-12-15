@@ -10,7 +10,8 @@ const ROLES = {
     color: '#7c3aed',
     icon:  'fa-crown',
     // 553 · 'contabilidad' (seguridad/111: la base también exige superadmin/admin)
-    sections: ['dashboard','products','orders','inventory','customers','mayoristas','staff','drivers','loyalty','reportes','contabilidad','cupones','notificaciones','settings','categories','respaldo','ventaspos'],
+    // 600 · 'productosmayor' (pestaña «Productos al mayor»: ve costos, igual que Productos)
+    sections: ['dashboard','products','productosmayor','orders','inventory','customers','mayoristas','staff','drivers','loyalty','reportes','contabilidad','cupones','notificaciones','settings','categories','respaldo','ventaspos'],
     canEditPrices:    true,
     canDeleteProducts:true,
     canCreateProducts:true,
@@ -22,7 +23,7 @@ const ROLES = {
     label: 'Administrador',
     color: '#1565c0',
     icon:  'fa-user-shield',
-    sections: ['dashboard','products','orders','inventory','customers','mayoristas','drivers','loyalty','reportes','contabilidad','cupones','notificaciones','settings','categories','respaldo','ventaspos'],
+    sections: ['dashboard','products','productosmayor','orders','inventory','customers','mayoristas','drivers','loyalty','reportes','contabilidad','cupones','notificaciones','settings','categories','respaldo','ventaspos'],
     canEditPrices:    true,
     canDeleteProducts:true,
     canCreateProducts:true,

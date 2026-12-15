@@ -220,7 +220,7 @@ const _debouncedRenderInventory = debounce(() => { _pages.inventory = 1; renderI
 
 // ── Paginación universal ──────────────────────────────────────────────────────
 const PAGE_SIZE = 20;  // filas por página en todas las secciones
-const _pages = { products: 1, orders: 1, inventory: 1, customers: 1, staff: 1 };
+const _pages = { products: 1, orders: 1, inventory: 1, customers: 1, staff: 1, productosmayor: 1 };   // 600 · + productos al mayor
 
 /**
  * Renderiza el paginador. Solo se muestra cuando hay más de PAGE_SIZE filas.
@@ -314,6 +314,8 @@ function _goPage(section, scrollToId, page) {
         (!role || s.role === role) && (!status || s.status === status)
       ).length;
     })(),
+    // 600 · pestaña «Productos al mayor» (js/productos-mayor.js): mismo filtro que su tabla
+    productosmayor: (typeof _pmTotal === 'function') ? _pmTotal() : 0,
   };
   const totalPages = Math.max(1, Math.ceil((totals[section] || 1) / PAGE_SIZE));
   _pages[section] = Math.max(1, Math.min(page, totalPages));
@@ -324,6 +326,7 @@ function _goPage(section, scrollToId, page) {
     inventory: renderInventory,
     customers: renderCustomers,
     staff: renderStaff,
+    productosmayor: (typeof renderProductosMayor === 'function') ? renderProductosMayor : null,   // 600
   };
   if (renders[section]) renders[section]();
 
@@ -1002,13 +1005,14 @@ function showSection(id, el) {
   if (el) el.classList.add('active');
   document.getElementById('breadcrumb').textContent = el?.querySelector('span')?.textContent || id;
   // Resetear paginación al cambiar de sección
-  const sectionToPage = { orders:'orders', products:'products', inventory:'inventory', customers:'customers', staff:'staff' };
+  const sectionToPage = { orders:'orders', products:'products', inventory:'inventory', customers:'customers', staff:'staff', productosmayor:'productosmayor' };
   if (sectionToPage[id]) _pages[sectionToPage[id]] = 1;
 
   // El dashboard siempre recarga (el usuario puede querer ver datos frescos)
   if (id === 'dashboard')  loadDashboard();
   if (id === 'orders')     { DB.getOrders().then(list => { orders = list; renderOrdersTable(); updatePendingBadge(); if (typeof pvRegistrarLista === 'function') pvRegistrarLista(list); }).catch(() => { renderOrdersTable(); updatePendingBadge(); }); }
   if (id === 'products')   { DB.getProducts({full:true}).then(list => { if(list.length) adminProducts = list; renderProductsTable(); }).catch(() => renderProductsTable()); }
+  if (id === 'productosmayor') { if (typeof loadProductosMayor === 'function') loadProductosMayor(); }   // 600
   if (id === 'inventory')  { DB.getProducts({full:true}).then(list => { if(list.length) adminProducts = list; renderInventory(); }).catch(() => renderInventory()); }
   if (id === 'staff')      renderStaff();
   if (id === 'customers')  { DB.getCustomers ? DB.getCustomers().then(list => { if(list.length) customers = list; renderCustomers(); }).catch(() => renderCustomers()) : renderCustomers(); }
@@ -4144,6 +4148,7 @@ function saveProduct() {
         requestAnimationFrame(() => {
           const sec = document.querySelector('.section-content.active')?.id;
           if (sec === 'sec-inventory') renderInventory();
+          else if (sec === 'sec-productosmayor' && typeof renderProductosMayor === 'function') renderProductosMayor();   // 600
           else renderProductsTable();
         });
       })
@@ -4197,6 +4202,7 @@ function saveProduct() {
           requestAnimationFrame(() => {
             const sec = document.querySelector('.section-content.active')?.id;
             if (sec === 'sec-inventory') renderInventory();
+            else if (sec === 'sec-productosmayor' && typeof renderProductosMayor === 'function') renderProductosMayor();   // 600
             else renderProductsTable();
           });
         })
@@ -4230,6 +4236,7 @@ function saveProduct() {
           requestAnimationFrame(() => {
             const sec = document.querySelector('.section-content.active')?.id;
             if (sec === 'sec-inventory') renderInventory();
+            else if (sec === 'sec-productosmayor' && typeof renderProductosMayor === 'function') renderProductosMayor();   // 600
             else renderProductsTable();
           });
         })

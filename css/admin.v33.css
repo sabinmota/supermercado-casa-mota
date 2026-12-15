@@ -584,6 +584,21 @@ input, select, textarea { font-family: var(--font); }
   border: 1.5px solid #1a7c3e; box-shadow: 0 1px 4px rgba(0,0,0,.18);
   cursor: help;
 }
+/* 600 · Pestaña «Productos al mayor» (js/productos-mayor.js) */
+.pm-resumen { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.pm-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 12px; border-radius: 50px; font-size: .78rem;
+  background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0;
+}
+.pm-chip--ok { background: #e8f5ec; color: #1a7c3e; border-color: #b7dfc4; }
+.pm-chip--aviso { background: #fff7ed; color: #c2410c; border-color: #fed7aa; }
+.pm-estado {
+  display: inline-block; padding: 3px 10px; border-radius: 50px;
+  font-size: .72rem; font-weight: 700; white-space: nowrap;
+}
+.pm-estado--si { background: #e8f5ec; color: #1a7c3e; }
+.pm-estado--no { background: #f3f4f6; color: #6b7280; }
 .td-name { font-weight: 600; max-width: 180px; }
 .td-unit-pill {
   display: inline-block;

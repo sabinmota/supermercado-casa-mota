@@ -10,7 +10,7 @@
   <script>
     /* ── Forzar versión correcta ── */
     (function(){
-      const VER = '549';
+      const VER = '550';
       const KEY = 'cm_admin_ver';
       const stored = sessionStorage.getItem(KEY);
       if (stored !== VER) {
@@ -41,7 +41,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Playfair+Display:wght@600;700&family=Caveat:wght@600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="vendor/fontawesome-6.4.0/css/all.min.css" />
   <link rel="icon" type="image/png" href="images/logo-casamota.png?v=433" />
-  <link rel="stylesheet" href="css/admin.v33.css?v=270" />
+  <link rel="stylesheet" href="css/admin.v33.css?v=271" />
   <!-- BUILD 456 · Rediseño del panel (barra lateral, barra superior y
        dashboard). Hoja INDEPENDIENTE: se carga DESPUÉS de admin.v33.css y
        usa el prefijo `dsh-`, sin compartir una sola clase con las otras 19
@@ -163,6 +163,12 @@
         <li>
           <a href="#" class="nav-link" data-section="products" onclick="showSection('products',this)">
             <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg><span>Productos</span>
+          </a>
+        </li>
+        <!-- 600 · solo los productos al por mayor (js/productos-mayor.js) -->
+        <li>
+          <a href="#" class="nav-link" data-section="productosmayor" onclick="showSection('productosmayor',this)">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/><rect x="8" y="3" width="8" height="8" rx="1"/></svg><span>Productos al mayor</span>
           </a>
         </li>
         <li>
@@ -720,6 +726,84 @@
         </div>
         <!-- Paginador de productos -->
         <div id="prodPaginator"></div>
+      </div>
+    </section>
+
+    <!-- ─── 600 · PRODUCTOS AL MAYOR (js/productos-mayor.js) ─── -->
+    <section class="section-content" id="sec-productosmayor">
+      <div class="page-header">
+        <h1>Productos al por mayor</h1>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <button class="btn-refresh" id="btnRefreshPm" onclick="refrescarProductosMayor()"
+                  title="Vuelve a leer costos y precios al por mayor desde la base de datos">
+            <i class="fas fa-sync-alt"></i> Actualizar
+          </button>
+          <small id="pmRefreshStamp" style="color:var(--text-mid);font-size:.78rem"></small>
+        </div>
+      </div>
+
+      <div class="pm-resumen" id="pmResumen"></div>
+
+      <div class="filter-bar">
+        <input type="text" class="filter-input" placeholder="Buscar por nombre, unidad, código de barras o referencia…" id="pmSearch" oninput="_pmDebounced()" style="flex:1;min-width:220px" />
+        <select class="filter-select" id="pmCatFilter" onchange="_pages.productosmayor=1; renderProductosMayor()">
+          <option value="">Todas las categorías</option>
+          <option value="aceites_vinagres">Aceites y Vinagres</option>
+          <option value="aceitunas_encurtidos">Aceitunas y Encurtidos</option>
+          <option value="agua_refrescos">Agua y Refrescos</option>
+          <option value="bebe">Bebé</option>
+          <option value="bebidas">Bebidas</option>
+          <option value="bodega">Bodega</option>
+          <option value="carnes">Carnes</option>
+          <option value="cuidado_personal">Cuidado Personal</option>
+          <option value="despensa">Despensa</option>
+          <option value="dulces_caramelos">Dulces y Caramelos</option>
+          <option value="electrodomesticos">Electrodomésticos</option>
+          <option value="embutidos">Embutidos</option>
+          <option value="enlatados">Enlatados</option>
+          <option value="ferreteria">Ferretería</option>
+          <option value="frutas">Frutas</option>
+          <option value="granos">Granos</option>
+          <option value="higiene_salud">Higiene y Salud</option>
+          <option value="hogar_limpieza">Hogar y Limpieza</option>
+          <option value="lacteos">Lácteos</option>
+          <option value="mariscos">Mariscos</option>
+          <option value="panaderia">Panadería</option>
+          <option value="pastas">Pastas Alimenticias</option>
+          <option value="vegetales">Vegetales</option>
+        </select>
+        <select class="filter-select" id="pmEstadoFilter" onchange="_pages.productosmayor=1; renderProductosMayor()">
+          <option value="activos">En venta al por mayor</option>
+          <option value="">Todos (también apagados)</option>
+          <option value="inactivos">Solo apagados</option>
+          <option value="sincosto">Sin costo</option>
+          <option value="amano">Costo a mano (unidad sin número)</option>
+        </select>
+        <span class="filter-count" id="pmCount"></span>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap">
+          <table class="data-table" id="productosMayorTable">
+            <thead>
+              <tr>
+                <th>Imagen</th>
+                <th class="th-sortable" onclick="sortProductosMayorBy('name')">Nombre <span class="sort-icon" data-pm="name">⇅</span></th>
+                <th>Categoría</th>
+                <th class="th-sortable" onclick="sortProductosMayorBy('unidad')">Unidad <span class="sort-icon" data-pm="unidad">⇅</span></th>
+                <th class="th-sortable" onclick="sortProductosMayorBy('costo')">Costo <span class="sort-icon" data-pm="costo">⇅</span></th>
+                <th class="th-sortable" onclick="sortProductosMayorBy('precio')">Precio 1 <span class="sort-icon" data-pm="precio">⇅</span></th>
+                <th class="th-sortable" onclick="sortProductosMayorBy('markup')">Markup 1 <span class="sort-icon" data-pm="markup">⇅</span></th>
+                <th class="th-sortable" onclick="sortProductosMayorBy('precio2')">Precio 2 <span class="sort-icon" data-pm="precio2">⇅</span></th>
+                <th class="th-sortable" onclick="sortProductosMayorBy('markup2')">Markup 2 <span class="sort-icon" data-pm="markup2">⇅</span></th>
+                <th>Estado</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="productosMayorTbody"></tbody>
+          </table>
+        </div>
+        <div id="pmPaginator"></div>
       </div>
     </section>
 
@@ -4114,11 +4198,13 @@
        El panel lo necesita porque chat.js (Maya) lee los favoritos del
        cliente. Debe cargarse ANTES de chat.js. -->
   <script src="js/almacen-cliente.js?v=1"></script>
-  <script src="js/auth.v33.js?v=308"></script>
+  <script src="js/auth.v33.js?v=309"></script>
   <!-- Datos de productos de la tienda -->
   <script src="js/products.js?v=300"></script>
   <!-- Lógica del admin -->
-  <script src="js/admin.v33.js?v=436"></script>
+  <script src="js/admin.v33.js?v=437"></script>
+<!-- 600 · pestaña «Productos al mayor» (después de admin.v33.js: usa sus funciones) -->
+<script src="js/productos-mayor.js?v=1"></script>
   <!-- 523 · Mayoristas: lista, alta y pedido al por mayor (seguridad/99-100) -->
   <script src="js/mayoristas-panel.js?v=1"></script>
   <!-- 553 · Contabilidad: proveedores, cuentas por pagar, recepción (seguridad/111) -->
