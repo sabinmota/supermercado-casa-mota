@@ -2495,17 +2495,52 @@ function _pintarMarkupMayor(idEl, precio, costo) {
   mk.title = `Markup ${k.toFixed(2)} % sobre el costo`;
   mk.style.color = _colorMargen(_margenDe({ price: precio, costo }));
 }
+/* 599 · (seguridad/126) Cuántas unidades trae la «Unidad al por mayor».
+ * MISMA regla que public._mayor_unidades de la base:
+ *   Caja/Fardo/Paquete/Paca/Bulto + N + «\» o «/» → N  («Caja 24\1», «Caja18\1», «Fardo 20/2» → 20)
+ *   «Docena» → 12 · con tabs/Lbs/Libs/libra → null · lo demás → null (a mano). */
+function _mayorUnidades(unidad) {
+  const t = String(unidad || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!t) return null;
+  if (/(tabs|lbs|libs|libra)/.test(t)) return null;
+  if (/^docenas?$/.test(t)) return 12;
+  const m = t.match(/^(?:cajas?|fardos?|paquetes?|pacas?|bultos?) ?([0-9]{1,5}) ?[\\/]/);
+  if (!m) return null;
+  const n = parseInt(m[1], 10);
+  return n >= 2 ? n : null;
+}
 function _pintarMayor() {
   if (!document.getElementById('pMayorBox')) return;
-  const cRaw  = (document.getElementById('pMayorCosto')?.value || '').trim();
+  const elC = document.getElementById('pMayorCosto');
+  const ref = document.getElementById('pMayorRef');
+  const cu  = (document.getElementById('pCosto')?.value || '').trim();
+  const cuN = cu === '' ? NaN : parseFloat(cu);
+  // 599 · Con número claro en la unidad y costo unitario: costo al por mayor = unitario × N
+  const n = _mayorUnidades(document.getElementById('pMayorUnidad')?.value);
+  const auto = !!(elC && n && isFinite(cuN) && cuN >= 0);
+  if (elC) {
+    if (auto) {
+      elC.value = (Math.round(cuN * n * 100) / 100).toFixed(2);
+      elC.readOnly = true;
+      elC.style.background = '#f7f8f7';
+      elC.title = 'Se calcula solo: costo unitario × unidades de la caja/fardo';
+    } else if (elC.readOnly) {
+      elC.readOnly = false; elC.style.background = ''; elC.title = '';
+    }
+  }
+  const cRaw  = (elC?.value || '').trim();
   const costo = cRaw === '' ? null : parseFloat(cRaw);
   _pintarMarkupMayor('pMayorMarkup',  parseFloat(document.getElementById('pMayorPrecio')?.value),  costo);
   _pintarMarkupMayor('pMayorMarkup2', parseFloat(document.getElementById('pMayorPrecio2')?.value), costo);
-  const ref = document.getElementById('pMayorRef');
   if (ref) {
-    const cu  = (document.getElementById('pCosto')?.value || '').trim();
     const uni = (document.getElementById('pUnit')?.value || '').trim() || 'unidad';
-    ref.textContent = cu === '' ? 'Sin costo unitario cargado' : `Costo unitario: RD$ ${fmt$(parseFloat(cu))} por ${uni}`;
+    if (auto) {
+      ref.textContent = `${fmt$(cuN)} × ${n} = ${fmt$(Math.round(cuN * n * 100) / 100)} (se calcula solo)`;
+    } else if (cu === '') {
+      ref.textContent = 'Sin costo unitario cargado';
+    } else {
+      ref.textContent = `Costo unitario: RD$ ${fmt$(cuN)} por ${uni}` + (n ? '' : ' · a mano (la unidad no dice cuántas trae)');
+    }
   }
 }
 

@@ -10,7 +10,7 @@
   <script>
     /* ── Forzar versión correcta ── */
     (function(){
-      const VER = '548';
+      const VER = '549';
       const KEY = 'cm_admin_ver';
       const stored = sessionStorage.getItem(KEY);
       if (stored !== VER) {
@@ -1944,7 +1944,7 @@
           <div class="form-group">
             <label for="pCosto">Costo (RD$)</label>
             <input type="number" class="form-input" id="pCosto" placeholder="Lo trae la sincronización" min="0" step="0.01"
-                   oninput="_pintarMargen()" />
+                   oninput="_pintarMargen(); _pintarMayor()" />
           </div>
           <div class="form-group">
             <label title="Margen = (precio − costo) ÷ precio">Margen</label>
@@ -1956,7 +1956,9 @@
           </div>
         </div>
         <!-- 521 · AL POR MAYOR (seguridad/98). Privado: la tienda no lo ve.
-             Lo pone el dueño A MANO; la sincronización nunca lo toca. -->
+             599 · (seguridad/126) Si la unidad dice cuántas trae («Caja 24\1»),
+             el costo al por mayor = costo unitario × N y se recalcula solo
+             (también cuando la sincronización cambia el costo). Si no, a mano. -->
         <!-- 535 · borde naranja (pedido del dueño) -->
         <fieldset id="pMayorBox" style="border:1.5px solid #f57c00;border-radius:10px;padding:10px 12px 4px;margin:0 0 14px;min-width:0">
           <legend style="padding:0 6px;font-weight:700;font-size:.9rem;color:#1a7c3e">
@@ -4116,7 +4118,7 @@
   <!-- Datos de productos de la tienda -->
   <script src="js/products.js?v=300"></script>
   <!-- Lógica del admin -->
-  <script src="js/admin.v33.js?v=435"></script>
+  <script src="js/admin.v33.js?v=436"></script>
   <!-- 523 · Mayoristas: lista, alta y pedido al por mayor (seguridad/99-100) -->
   <script src="js/mayoristas-panel.js?v=1"></script>
   <!-- 553 · Contabilidad: proveedores, cuentas por pagar, recepción (seguridad/111) -->
