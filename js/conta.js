@@ -2339,6 +2339,12 @@
         ? '<i class="fas fa-spinner fa-spin"></i> Analizando…'
         : `<i class="fas fa-wand-magic-sparkles"></i> Analizar con IA${n > 1 ? ` (${n} páginas)` : ''}`;
     }
+    // 601 · «Leer con Groq» siempre visible (antes solo salía si DeepSeek fallaba del todo)
+    const g = $('ctIaGroq');
+    if (g) {
+      g.disabled = S.iaLeyendo || bloq || !n;
+      g.hidden = S.iaLeyendo;
+    }
     const q = $('ctIaQuitarTodas');
     if (q) {
       q.disabled = bloq;
@@ -2666,9 +2672,11 @@
   /* 598 · lector = 'deepseek' (botón «Analizar con IA») o 'groq' (botón
    * «Probar con la otra IA», que solo sale cuando DeepSeek falla). Las
    * páginas ya leídas se conservan: solo se leen las que faltan. */
-  async function analizarPaginas(lector) {
+  async function analizarPaginas(lector, desdeCero) {
     if (S.iaLeyendo || !S.paginas.length || soloEmparejar()) return;
     const L = lector === 'groq' ? 'groq' : 'deepseek';
+    // 601 · «Leer con Groq» (botón fijo o aviso de lectura con avisos): TODAS las páginas otra vez
+    if (desdeCero) S.paginas.forEach(p => { p.res = null; });
     /* 568 · Ya no hace falta elegir antes el proveedor: lo detecta la IA
      * (RNC y nombre del emisor) y se puede corregir a mano después. */
     S.iaLeyendo = true; S.iaCancelar = false;
@@ -2928,11 +2936,16 @@
     const avisoGroq = conGroq
       ? `<div class="ct-ia__groq"><i class="fas fa-life-ring"></i> <b>Leída con Groq (IA de respaldo): revísala línea por línea</b> con la factura — cantidades, precios, und/caja e ITBIS — antes de confirmar. Es menos precisa que DeepSeek.</div>`
       : '';
+    // 601 · DeepSeek leyó pero con avisos (respuesta cortada, sumas que no cuadran…): se ofrece Groq
+    const ofrecerGroq = !conGroq && avisos.length > 0
+      ? `<div class="ct-ia__respaldo"><button type="button" class="btn-secondary ct-btn-sm" data-ia-respaldo="todo"><i class="fas fa-life-ring"></i> Leer otra vez con Groq</button>` +
+        `<small>Vuelve a leer todas las páginas con la IA de respaldo. Es <b>menos precisa</b>: compárala con la factura.</small></div>`
+      : '';
     iaEstado(`${avisoGroq}<i class="fas ${avisos.length || nRev || conGroq ? 'fa-triangle-exclamation' : 'fa-circle-check'}"></i> La IA leyó <b>${plural(nuevas.length, 'línea', 'líneas')}</b>${pags}: ` +
       `${emp} emparejada${emp === 1 ? '' : 's'} por referencia o código de barras, ${nuevas.length - emp} no emparejada${nuevas.length - emp === 1 ? '' : 's'}.` +
       `${faltan ? ` <b>${faltan} con cantidad o costo por completar.</b>` : ''}${pie}${extra} ` +
       (Array.isArray(f.modelos) && f.modelos.length ? `<br><small class="ct-gris"><i class="fas fa-robot"></i> Leída con ${esc(f.modelos.join(' y '))}</small>` : '') +   // 577
-      `<br><b>Revisa cada línea con la factura antes de confirmar</b>: la IA puede equivocarse.`, avisos.length || nRev || conGroq ? 'aviso' : 'ok');
+      `<br><b>Revisa cada línea con la factura antes de confirmar</b>: la IA puede equivocarse.` + ofrecerGroq, avisos.length || nRev || conGroq ? 'aviso' : 'ok');
     pintarLineas();
     pintarTotalesRec();
   }
@@ -3127,9 +3140,16 @@
       ev.target.value = '';   // se suelta; se puede volver a elegir la misma foto
     });
     $('ctIaAnalizar').addEventListener('click', () => analizarPaginas('deepseek'));
-    // 598 · «Probar con la otra IA»: solo sale en el aviso cuando DeepSeek falla
+    // 601 · botón fijo «Leer con Groq»: lee TODAS las páginas con la IA de respaldo
+    $('ctIaGroq')?.addEventListener('click', () => {
+      if (S.paginas.some(p => p.res) && !confirm('¿Leer otra vez TODAS las páginas con Groq (IA de respaldo)?\n\nEs menos precisa que DeepSeek: compara cada línea con la factura.')) return;
+      analizarPaginas('groq', true);
+    });
+    // 598 · «Probar con la otra IA» en el aviso (DeepSeek falló: solo las páginas que faltan)
+    // 601 · data-ia-respaldo="todo" (lectura con avisos): todas las páginas otra vez
     $('ctIaEstado')?.addEventListener('click', ev => {
-      if (ev.target.closest('[data-ia-respaldo]')) analizarPaginas('groq');
+      const b = ev.target.closest('[data-ia-respaldo]');
+      if (b) analizarPaginas('groq', b.getAttribute('data-ia-respaldo') === 'todo');
     });
     $('ctIaQuitarTodas').addEventListener('click', quitarTodas);
     $('ctIaMiniaturas').addEventListener('click', ev => {
