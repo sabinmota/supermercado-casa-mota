@@ -1166,7 +1166,14 @@
     // ── Navegación entre pantallas ─────────────────────────────────
     function showLoginForm() {
       document.getElementById('screensWrap').classList.add('show-login');
-      // Hacer foco en el email después de la animación
+      /* 603 · Foco automático en el correo SOLO en ordenador (ratón).
+       * En la app de iPhone (WKWebView de Capacitor) el .focus() abría el
+       * teclado solo, sin que el cliente tocara nada, y tapaba «Continuar con
+       * Google/Apple». Safari lo ignoraba (por eso en la web no pasaba).
+       * En teléfonos y tabletas el teclado sale cuando el cliente toca el campo. */
+      const conRaton = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+      const enApp = !!(window.Capacitor && (typeof window.Capacitor.isNativePlatform !== 'function' || window.Capacitor.isNativePlatform()));
+      if (!conRaton || enApp) return;
       setTimeout(() => {
         const emailInput = document.getElementById('clientEmail');
         if (emailInput) emailInput.focus();
