@@ -29,6 +29,7 @@
   var _cajera     = null;   // ficha de staff de la sesión
   var _productos  = [];     // catálogo en memoria
   var _porBarcode = {};     // índice barcode → producto
+  var _porId      = {};     // POS-62 · índice id → producto (ahorro de líneas recuperadas)
   var _lineas     = [];     // líneas de la venta en curso
   var _caja       = '01';
   var _formaPago  = 'efectivo';   // B4 · efectivo | tarjeta | transferencia
@@ -330,6 +331,15 @@
 
     var nombre = [_cajera.firstName, _cajera.lastName].filter(Boolean).join(' ');
     $('pos-cajera').textContent = nombre || _cajera.email || '—';
+    // POS-62 · iniciales de la cajera en el círculo de la barra
+    var ini = $('pos-cajera-ini');
+    if (ini) {
+      ini.textContent = ((_cajera.firstName || '').charAt(0) + (_cajera.lastName || '').charAt(0)).toUpperCase() ||
+                        String(_cajera.email || '?').charAt(0).toUpperCase();
+    }
+    // POS-62 · número de esta caja (1-4) y último NCF emitido en esta computadora
+    leerCaja();
+    pintarUltimoNcf();
 
     /* POS-40 · ANTES de pintar (que guarda) y de cargarLimite (que cuenta la
      * factura abierta para el límite de ITBIS). */
@@ -349,6 +359,7 @@
         ? 'Se recuperó la factura en curso (' + recuperadas + (recuperadas === 1 ? ' línea' : ' líneas') + ')'
         : 'Catálogo cargado: ' + _productos.length + ' productos', 'ok');
       $('pos-entrada').focus();
+      if (!cajaElegida()) { abrirCaja(true); }   // POS-62 · la primera vez: ¿qué caja es?
     } catch (e) {
       $('pos-cargando').textContent =
         'No se pudo cargar el catálogo. Revise la conexión y recargue.';
@@ -361,6 +372,8 @@
 
   function indexar() {
     _porBarcode = {};
+    _porId = {};   // POS-62 · para el ahorro de las líneas recuperadas
+    for (var z = 0; z < _productos.length; z++) { _porId[_productos[z].id] = _productos[z]; }
     for (var i = 0; i < _productos.length; i++) {
       var p = _productos[i];
       if (p.deleted === true) { continue; }
@@ -403,6 +416,7 @@
       if (t && (t.tagName === 'INPUT' || t.tagName === 'BUTTON' ||
                 t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) { return; }
       if (noEncAbierta()) { return; }   // POS-56 · la ventana de «no añadido» manda
+      if (hayVentanaAbierta()) { return; }   // POS-62 · con una ventana abierta (buscar, caja…) no se roba el foco
       if (!$('pos-caja').hidden && !$('pos-modal-pago').hidden === false) {
         inp.focus();
       }
@@ -505,14 +519,14 @@
        * que se intentaron, para no mandar a registrar algo que ya existe. */
       noAnadido('Artículo NO encontrado', 'Código ' + r.s,
                 'No está en el catálogo. Se probó también como etiqueta de báscula ' +
-                '(producto ' + r.bas.barcode + ') y tampoco. Búsquelo por nombre ' +
-                'en el buscador de abajo o aparte el artículo para revisarlo.');
+                '(producto ' + r.bas.barcode + ') y tampoco. Búsquelo con el botón ' +
+                '«Buscar por nombre» o aparte el artículo para revisarlo.');
       return;
     }
 
     /* Ni código conocido ni báscula */
     noAnadido('Artículo NO encontrado', 'Código ' + r.s,
-              'No está en el catálogo. Búsquelo por nombre en el buscador de abajo ' +
+              'No está en el catálogo. Búsquelo con el botón «Buscar por nombre» ' +
               'o aparte el artículo para revisarlo.');
   }
 
@@ -661,7 +675,10 @@
       tasa:     Number(p.itbis_tasa),
       esPeso:   !!esPeso,
       unidad:   p.unit || '',
-      image:    p.image || ''
+      image:    p.image || '',
+      // POS-62 · precio anterior de la oferta (para «Ahorro en ofertas»). Solo pantalla:
+      // no va a la base (lineasParaGuardar no lo manda).
+      antes:    Number(p.originalPrice) > precio ? Number(p.originalPrice) : 0
     };
     _lineas.push(_ultimaLinea);
 
@@ -729,19 +746,32 @@
 
     var btns = cont.querySelectorAll('button[data-id]');
     for (var j = 0; j < btns.length; j++) {
-      btns[j].addEventListener('click', function (ev) {
+        btns[j].addEventListener('click', function (ev) {
         var id = ev.currentTarget.getAttribute('data-id');
+        /* POS-62 · la búsqueda va en una ventana: se cierra ANTES de añadir, por
+         * si el artículo abre la ventana de «no añadido» (sin ITBIS o sin precio). */
+        cerrarBuscar();
         for (var m = 0; m < _productos.length; m++) {
           if (_productos[m].id === id) { anadir(_productos[m], 1, false); break; }
         }
-        $('pos-entrada').focus();
+        if (!hayVentanaAbierta()) { $('pos-entrada').focus(); }
       });
     }
   }
 
   /* ── Pintar la venta ────────────────────────────────────────────────────── */
+  /* POS-62 · precio anterior de la oferta de una línea. Las líneas nuevas lo
+   * traen (l.antes); las recuperadas tras recargar se buscan en el catálogo. */
+  function precioAntes(l) {
+    if (Number(l.antes) > l.precio) { return Number(l.antes); }
+    if (l.antes === undefined && _porId[l.id] && Number(_porId[l.id].originalPrice) > l.precio) {
+      return Number(_porId[l.id].originalPrice);
+    }
+    return 0;
+  }
+
   function totales() {
-    var neto = 0, itbis = 0, arts = 0;
+    var neto = 0, itbis = 0, arts = 0, ahorro = 0;
     for (var i = 0; i < _lineas.length; i++) {
       var l   = _lineas[i];
       var imp = l.precio * l.cantidad;
@@ -749,12 +779,15 @@
       neto  += imp;
       itbis += d.itbis;
       arts  += l.esPeso ? 1 : l.cantidad;
+      var ant = precioAntes(l);
+      if (ant) { ahorro += (ant - l.precio) * l.cantidad; }
     }
     return {
       neto:  Math.round(neto * 100) / 100,
       itbis: Math.round(itbis * 100) / 100,
       base:  Math.round((neto - itbis) * 100) / 100,
-      arts:  arts
+      arts:  arts,
+      ahorro: Math.round(ahorro * 100) / 100   // POS-62 · solo pantalla
     };
   }
 
@@ -764,16 +797,23 @@
       cont.innerHTML = '<p class="pos-vacio">Escanee el primer producto</p>';
     } else {
       var h = '<table class="pos-tabla"><thead><tr>' +
-              '<th>Artículo</th><th class="n">Cant</th>' +
-              '<th class="n">Precio</th><th class="n">Valor</th><th></th>' +
+              '<th class="pos-td-foto"></th><th>Artículo</th><th class="n">Cant</th>' +
+              '<th class="n">Precio</th><th class="n">Importe</th><th></th>' +
               '</tr></thead><tbody>';
       for (var i = 0; i < _lineas.length; i++) {
         var l = _lineas[i];
         var imp = l.precio * l.cantidad;
-        h += '<tr>' +
+        // POS-62 · foto pequeña, último escaneado resaltado y sello de oferta
+        var foto = l.image
+          ? '<img src="' + esc(l.image) + '" alt="" class="pos-lfoto" onerror="this.style.visibility=\'hidden\'">'
+          : '<span class="pos-lfoto pos-lfoto--letra">' + esc((l.nombre || '?').charAt(0)) + '</span>';
+        h += '<tr' + (l === _ultimaLinea ? ' class="pos-tr--ultima"' : '') + '>' +
+               '<td class="pos-td-foto">' + foto + '</td>' +
                '<td>' + esc(l.nombre) +
+                 (precioAntes(l) ? '<span class="pos-oferta">OFERTA</span>' : '') +
                  (l.esPeso ? '<span class="pos-peso">' + l.cantidad.toFixed(2) +
                              ' lb pesado</span>' : '') +
+                 (l.barcode && !l.esPeso ? '<span class="pos-lcod">' + esc(l.barcode) + '</span>' : '') +
                '</td>' +
                '<td class="n">' + (l.esPeso ? l.cantidad.toFixed(2) : l.cantidad) + '</td>' +
                '<td class="n">' + dinero(l.precio) + '</td>' +
@@ -784,6 +824,9 @@
       }
       h += '</tbody></table>';
       cont.innerHTML = h;
+      // POS-62 · que el último escaneado siempre se vea
+      var ult = cont.querySelector('.pos-tr--ultima');
+      if (ult && ult.scrollIntoView) { ult.scrollIntoView({ block: 'nearest' }); }
 
       var qs = cont.querySelectorAll('.pos-quitar');
       for (var j = 0; j < qs.length; j++) {
@@ -798,19 +841,30 @@
     guardarFactura();   // POS-40 · cada cambio de la factura queda guardado
     var t = totales();
     pintarIndicadores(t);
-    $('pos-arts').textContent  = t.arts;
+    if ($('pos-arts')) { $('pos-arts').textContent = t.arts; }   // (diseño viejo)
     $('pos-base').textContent  = dinero(t.base);
     $('pos-itbis').textContent = dinero(t.itbis);
     $('pos-neto').textContent  = dinero(t.neto);
+    if ($('pos-ahorro')) {   // POS-62
+      $('pos-ahorro').textContent = dinero(t.ahorro);
+      var fa = $('pos-ahorro').closest('.pos-fila');
+      if (fa) { fa.classList.toggle('pos-fila--sinahorro', !(t.ahorro > 0)); }
+    }
     $('pos-cobrar').disabled   = !_lineas.length || _limite.estado === 'cerrada';
   }
 
   /* ── Reloj ──────────────────────────────────────────────────────────────── */
+  var DIAS  = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+  var MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
   function relojArranca() {
     function tic() {
       var n = new Date();
       var el = $('pos-reloj');
-      if (el) {
+      var fe = $('pos-fecha');   // POS-62 · fecha arriba, hora debajo
+      if (el && fe) {
+        fe.textContent = DIAS[n.getDay()] + ', ' + n.getDate() + ' ' + MESES[n.getMonth()] + ' ' + n.getFullYear();
+        el.textContent = dosDig(n.getHours()) + ':' + dosDig(n.getMinutes()) + ':' + dosDig(n.getSeconds());
+      } else if (el) {
         el.textContent = dosDig(n.getDate()) + '/' + dosDig(n.getMonth() + 1) + '/' +
                          n.getFullYear() + '  ' + dosDig(n.getHours()) + ':' +
                          dosDig(n.getMinutes()) + ':' + dosDig(n.getSeconds());
@@ -893,15 +947,24 @@
     ACCION_INVALIDA:     'Acción no válida.'
   };
 
-  function pedirAutorizacion(accion, idx) {
+  /* POS-62 · `unaUnidad` = F4 «Anular último artículo»: si la línea lleva varias
+   * unidades (se escaneó varias veces o se subió con F5) se quita SOLO UNA; si
+   * lleva una (o es un pesado), la línea entera. Para la base es la misma acción
+   * de siempre ('quitar_articulo'), con la cantidad que de verdad se quita. */
+  function pedirAutorizacion(accion, idx, unaUnidad) {
     var l = (idx !== null && idx !== undefined) ? _lineas[idx] : null;
     if (accion === 'quitar_articulo' && !l) { return; }
-    _aut = { accion: accion, idx: idx, linea: l };
+    var parcial = !!(unaUnidad && l && !l.esPeso && l.cantidad > 1);
+    _aut = { accion: accion, idx: idx, linea: l, parcial: parcial };
     $('pos-aut-que').textContent = accion === 'vaciar_factura'
       ? 'Vaciar toda la factura (' + _lineas.length + (_lineas.length === 1 ? ' línea' : ' líneas') +
         ', RD$ ' + dinero(totales().neto) + ')'
-      : 'Quitar: ' + l.nombre + ' · ' + (l.esPeso ? l.cantidad.toFixed(2) + ' lb' : l.cantidad + ' ud.') +
-        ' · RD$ ' + dinero(l.precio * l.cantidad);
+      : parcial
+        ? 'Anular el último artículo: 1 ud. de ' + l.nombre + ' · RD$ ' + dinero(l.precio) +
+          ' (quedan ' + (l.cantidad - 1) + ')'
+        : (unaUnidad ? 'Anular el último artículo: ' : 'Quitar: ') + l.nombre + ' · ' +
+          (l.esPeso ? l.cantidad.toFixed(2) + ' lb' : l.cantidad + ' ud.') +
+          ' · RD$ ' + dinero(l.precio * l.cantidad);
     $('pos-aut-clave').value = '';
     $('pos-aut-error').hidden = true;
     $('pos-aut-aceptar').disabled = false;
@@ -937,8 +1000,11 @@
           p_clave:   clave,
           p_accion:  pedido.accion,
           p_detalle: pedido.linea
-            ? { nombre: pedido.linea.nombre, barcode: pedido.linea.barcode, cantidad: pedido.linea.cantidad,
-                precio: pedido.linea.precio, importe: Math.round(pedido.linea.precio * pedido.linea.cantidad * 100) / 100 }
+            ? (function (q) {   // POS-62 · con F4 parcial se registra 1 ud.
+                return { nombre: pedido.linea.nombre, barcode: pedido.linea.barcode, cantidad: q,
+                         precio: pedido.linea.precio, importe: Math.round(pedido.linea.precio * q * 100) / 100,
+                         anular_ultimo: !!pedido.parcial || undefined };
+              })(pedido.parcial ? 1 : pedido.linea.cantidad)
             : { lineas: _lineas.length, total: totales().neto }
         })
       });
@@ -991,8 +1057,17 @@
       /* Se busca la MISMA línea (no solo el índice), por si la lista cambió
        * mientras se escribía la clave. */
       var i = _lineas.indexOf(pedido.linea);
-      if (i >= 0) { _lineas.splice(i, 1); }
-      avisar('Artículo quitado · autorizó ' + (autorizo || 'administrador'), 'ok');
+      if (i >= 0 && pedido.parcial && _lineas[i].cantidad > 1) {
+        _lineas[i].cantidad -= 1;   // POS-62 · F4: solo una unidad
+        avisar('Anulado 1 ud. de «' + pedido.linea.nombre + '» · autorizó ' + (autorizo || 'administrador'), 'ok');
+      } else {
+        if (i >= 0) { _lineas.splice(i, 1); }
+        if (_ultimaLinea === pedido.linea) {   // POS-62 · el «dúltimo» pasa a la línea anterior
+          _ultimaLinea = _lineas.length ? _lineas[_lineas.length - 1] : null;
+          var uu = $('pos-ultimo'); if (uu && !_ultimaLinea) { uu.hidden = true; }
+        }
+        avisar('Artículo quitado · autorizó ' + (autorizo || 'administrador'), 'ok');
+      }
     }
     pintar();
   }
@@ -1269,6 +1344,7 @@
       ncfVence: nInfo && nInfo.ok ? fechaDMA(nInfo.vence) : ''
     };
     avisoNcf(nInfo);
+    if (nInfo && nInfo.ok && nInfo.ncf) { guardarUltimoNcf(nInfo.ncf); }   // POS-62 · barra de arriba
     document.querySelector('#pos-modal-pago .pos-modal__caja').hidden = true;
     $('pos-hecho-num').textContent = String(r.numero).padStart(6, '0');
     $('pos-hecho-forma').textContent = 'RD$ ' + dinero(r.total) + ' · ' + (nombres[_formaPago] || _formaPago) +
@@ -1441,8 +1517,9 @@
     if (!el) { return; }
     el.textContent = _ultimoPeso ? _ultimoPeso.peso.toFixed(2) : '0.00';
     $('pos-ind-peso-sub').textContent = _ultimoPeso ? _ultimoPeso.nombre : 'Sin pesados';
-    $('pos-ind-arts').textContent = t.arts;
-    $('pos-ind-lineas').textContent = _lineas.length + (_lineas.length === 1 ? ' línea' : ' líneas');
+    $('pos-ind-arts').textContent = (Math.round(t.arts * 100) / 100);
+    /* POS-62 · contador propio «Líneas»: solo el número (antes «3 líneas»). */
+    $('pos-ind-lineas').textContent = _lineas.length;
   }
 
   /* ════════════════════════════════════════════════════════════════════════
@@ -1719,7 +1796,10 @@
     if (!el) {
       el = document.createElement('span');
       el.id = 'pos-top-limite';
-      top.insertBefore(el, $('pos-reloj'));
+      /* POS-62 · el reloj ya no es hijo directo de la barra (va dentro de su
+       * bloque de fecha): insertBefore con él daría error. Va antes de la cajera. */
+      var ref = $('pos-top-cajera');
+      top.insertBefore(el, (ref && ref.parentNode === top) ? ref : null);
     }
     var usado = _limite.acumulado + totales().itbis;
     el.className = 'pos-top__limite' + (_limite.estado === 'libre' ? '' : ' pos-top__limite--rojo');
@@ -1753,9 +1833,11 @@
           ev.preventDefault();
           buscarPorTexto(bq.value);
         }
+        if (ev.key === 'Escape') { ev.preventDefault(); cerrarBuscar(); }   // POS-62
       });
     }
 
+    montarDisenoNuevo();   // POS-62 · F4, buscar, caja, teclado, salir
     montarCierre();
     montarCantidad();
     montarVerificador();   // POS-44
@@ -1963,6 +2045,177 @@
     comprobarLimite();
   }
 
+  /* ════════════════════════════════════════════════════════════════════════
+   * POS-62 · DISEÑO NUEVO (estilo PriceSmart, colores Casa Mota · 16-dic)
+   *   · F4 / botón rojo «Anular último artículo» (pide la clave de un
+   *     administrador, igual que la ✕ y «Vaciar»).
+   *   · Número de esta caja (1-4), guardado en ESTA computadora.
+   *   · Último NCF emitido en esta computadora, en la barra de arriba.
+   *   · «Buscar por nombre» en una ventana.
+   *   · Teclado numérico en pantalla (listo para las pantallas táctiles).
+   *   · «Salir»: cierra la sesión de la cajera (solo sin factura abierta).
+   * ════════════════════════════════════════════════════════════════════════ */
+  var CAJA_CLAVE = 'cm_pos_caja';
+  var NCF_CLAVE  = 'cm_pos_ultimo_ncf';
+
+  function cajaElegida() {
+    try { return /^[1-4]$/.test(localStorage.getItem(CAJA_CLAVE) || ''); } catch (e) { return false; }
+  }
+
+  /* La base recibe «01»…«04» (mismo formato que el «01» de siempre). */
+  function leerCaja() {
+    var n = '';
+    try { n = localStorage.getItem(CAJA_CLAVE) || ''; } catch (e) { n = ''; }
+    if (/^[1-4]$/.test(n)) { _caja = '0' + n; }
+    var el = $('pos-caja-num');
+    if (el) { el.textContent = /^[1-4]$/.test(n) ? n : '—'; }
+  }
+
+  function abrirCaja(primera) {
+    if (!primera && hayVentanaAbierta()) { return; }
+    if (!primera && (_lineas.length || _cobroPendiente)) {
+      pitar(true);
+      avisar('Cobre o vacíe la factura antes de cambiar el número de caja.', 'error');
+      return;
+    }
+    var m = $('pos-modal-caja');
+    if (!m) { return; }
+    var actual = '';
+    try { actual = localStorage.getItem(CAJA_CLAVE) || ''; } catch (e) { actual = ''; }
+    var bs = m.querySelectorAll('[data-caja]');
+    for (var i = 0; i < bs.length; i++) {
+      bs[i].classList.toggle('pos-cajasel__btn--activa', bs[i].getAttribute('data-caja') === actual);
+    }
+    $('pos-caja-cancelar').hidden = !!primera;   // la primera vez hay que elegir
+    m.dataset.primera = primera ? '1' : '';
+    m.hidden = false;
+    if (bs[0]) { bs[0].focus(); }
+  }
+
+  function cerrarCaja() {
+    var m = $('pos-modal-caja');
+    if (m) { m.hidden = true; }
+    var e = $('pos-entrada'); if (e && !hayVentanaAbierta()) { e.focus(); }
+  }
+
+  function elegirCaja(n) {
+    if (!/^[1-4]$/.test(String(n))) { return; }
+    try { localStorage.setItem(CAJA_CLAVE, String(n)); } catch (e) { /* sin almacenamiento */ }
+    _caja = '0' + n;
+    leerCaja();
+    cerrarCaja();
+    avisar('Esta computadora es la Caja ' + n, 'ok');
+  }
+
+  function pintarUltimoNcf() {
+    var el = $('pos-ultimo-ncf');
+    if (!el) { return; }
+    var v = '';
+    try { v = localStorage.getItem(NCF_CLAVE) || ''; } catch (e) { v = ''; }
+    el.textContent = v || '—';
+  }
+
+  function guardarUltimoNcf(ncf) {
+    try { localStorage.setItem(NCF_CLAVE, String(ncf)); } catch (e) { /* nada */ }
+    pintarUltimoNcf();
+  }
+
+  function abrirBuscar() {
+    if (hayVentanaAbierta()) { return; }
+    var m = $('pos-modal-buscar');
+    if (!m) { return; }
+    m.hidden = false;
+    var q = $('pos-buscar');
+    if (q) { q.focus(); q.select(); }
+  }
+
+  function cerrarBuscar() {
+    var m = $('pos-modal-buscar');
+    if (!m || m.hidden) { return; }
+    m.hidden = true;
+    var e = $('pos-entrada'); if (e && !hayVentanaAbierta()) { e.focus(); }
+  }
+
+  /* F4 · el último ESCANEADO (el mismo que usa F5). */
+  function anularUltimo() {
+    if (hayVentanaAbierta()) { return; }
+    var l = lineaParaCantidad();
+    if (!l) { pitar(true); avisar('No hay artículos en la factura.', 'error'); return; }
+    pedirAutorizacion('quitar_articulo', _lineas.indexOf(l), true);
+  }
+
+  function salirCaja() {
+    if (hayVentanaAbierta()) { return; }
+    if (_lineas.length || _cobroPendiente) {
+      pitar(true);
+      avisar('Hay una factura abierta. Cóbrela o vacíela antes de salir.', 'error');
+      return;
+    }
+    if (!window.confirm('¿Salir de la caja?\n\nSe cerrará la sesión de ' +
+        (($('pos-cajera') && $('pos-cajera').textContent) || 'la cajera') + '.')) { return; }
+    /* Igual que logout() del panel, pero vuelve a la pantalla de entrada de la
+     * CAJA (logout() mandaría al login del panel). */
+    try {
+      var v = (typeof _valeAdmin === 'function') ? _valeAdmin() : '';
+      if (v && typeof _SB_URL !== 'undefined') {
+        fetch(_SB_URL + '/rpc/admin_cerrar_sesion', {
+          method: 'POST', headers: _SB_HEADERS, body: JSON.stringify({ p_vale: v }), keepalive: true
+        }).catch(function () {});
+      }
+    } catch (e) { /* sin red: el vale caduca solo */ }
+    try { if (typeof _borrarValeAdmin === 'function') { _borrarValeAdmin(); } } catch (e) { /* nada */ }
+    try { if (typeof clearSession === 'function') { clearSession(); } } catch (e) { /* nada */ }
+    window.location.reload();
+  }
+
+  /* Teclado numérico: escribe en el campo de escaneo. «Intro» hace lo mismo
+   * que el Enter de la pistola; «CANT.» lo mismo que F5. */
+  function pulsarTecla(t) {
+    if (hayVentanaAbierta()) { return; }
+    var inp = $('pos-entrada');
+    if (!inp) { return; }
+    if (t === 'borrar')  { inp.value = inp.value.slice(0, -1); }
+    else if (t === 'limpiar') { inp.value = ''; }
+    else if (t === 'cant') { abrirCantidad(); }
+    else if (t === 'intro') {
+      var v = (inp.value || '').trim();
+      inp.value = '';
+      if (v) { procesar(v); }
+    }
+    else if (/^[0-9.]$/.test(t)) { inp.value += t; }
+    if (!hayVentanaAbierta()) { inp.focus(); }
+  }
+
+  function montarDisenoNuevo() {
+    on('pos-btn-anular', 'click', anularUltimo);
+    on('pos-btn-buscar', 'click', abrirBuscar);
+    on('pos-buscar-cerrar', 'click', cerrarBuscar);
+    on('pos-btn-salir', 'click', salirCaja);
+    on('pos-btn-caja', 'click', function () { abrirCaja(false); });
+    on('pos-caja-cancelar', 'click', cerrarCaja);
+    var mc = $('pos-modal-caja');
+    if (mc) {
+      mc.addEventListener('click', function (ev) {
+        var b = ev.target.closest('[data-caja]');
+        if (b) { elegirCaja(b.getAttribute('data-caja')); }
+      });
+      mc.addEventListener('keydown', function (ev) {
+        if (/^[1-4]$/.test(ev.key)) { ev.preventDefault(); elegirCaja(ev.key); }
+        if (ev.key === 'Escape' && !mc.dataset.primera) { ev.preventDefault(); cerrarCaja(); }
+      });
+    }
+    var tk = $('pos-teclado');
+    if (tk) {
+      /* mousedown sin acción por defecto: el botón no le roba el foco al campo
+       * de escaneo (la pistola sigue escribiendo donde debe). */
+      tk.addEventListener('mousedown', function (ev) { if (ev.target.closest('[data-tecla]')) { ev.preventDefault(); } });
+      tk.addEventListener('click', function (ev) {
+        var b = ev.target.closest('[data-tecla]');
+        if (b) { pulsarTecla(b.getAttribute('data-tecla')); }
+      });
+    }
+  }
+
   function montarCantidad() {
     /* POS-51 · botón «Cantidad F5» de la barra verde: lo mismo que F5. Si no
      * se abre la ventana (sin artículos, pesado, límite), el foco vuelve a la
@@ -2118,7 +2371,8 @@
    * propia del navegador (F7 activa la navegación con cursor en Chrome).
    * ════════════════════════════════════════════════════════════════════════ */
   function hayVentanaAbierta() {
-    var ids = ['pos-modal-pago', 'pos-modal-aut', 'pos-modal-cierre', 'pos-limite', 'pos-modal-cant', 'pos-modal-ver', 'pos-modal-noenc'];
+    var ids = ['pos-modal-pago', 'pos-modal-aut', 'pos-modal-cierre', 'pos-limite', 'pos-modal-cant', 'pos-modal-ver', 'pos-modal-noenc',
+               'pos-modal-buscar', 'pos-modal-caja'];   // POS-62
     for (var i = 0; i < ids.length; i++) { var e = $(ids[i]); if (e && !e.hidden) { return true; } }
     return false;
   }
@@ -2227,6 +2481,26 @@
       if (!$('pos-modal-ver').hidden) { cerrarVerificador(); return; }
       if (hayVentanaAbierta()) { return; }
       abrirVerificador();
+    });
+    /* POS-62 · F4 = «Anular último artículo» (pide la clave de un administrador).
+     * Alt+F4 sigue siendo de Windows (cerrar ventana): no se toca. */
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'F4' || ev.ctrlKey || ev.altKey || ev.metaKey) { return; }
+      var caja = $('pos-caja');
+      if (!caja || caja.hidden) { return; }
+      ev.preventDefault();
+      if (ev.repeat) { return; }
+      anularUltimo();
+    });
+    /* POS-61 · F2 = «Actualizar productos» (pedido del dueño). Va en orden con
+     * los botones de la barra: Actualizar F2 · Verificador F3 · Cantidad F5. */
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'F2' || ev.ctrlKey || ev.altKey || ev.metaKey) { return; }
+      var caja = $('pos-caja');
+      if (!caja || caja.hidden) { return; }        // en la pantalla de entrada no
+      ev.preventDefault();
+      if (ev.repeat) { return; }                   // tecla mantenida: una sola vez
+      refrescarCatalogo();                         // ya avisa si hay una ventana abierta
     });
     document.addEventListener('keydown', function (ev) {
       if (ev.key !== 'F9' && ev.key !== 'F7') { return; }

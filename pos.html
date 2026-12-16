@@ -12,7 +12,7 @@
      sesión no coincide, se recarga sin caché UNA vez. Sin esto, una cajera
      con la pestaña abierta desde ayer seguiría con el JS viejo. */
   (function () {
-    var VER = 'POS-60';
+    var VER = 'POS-62';
     var KEY = 'cm_pos_ver';
     var guardado = sessionStorage.getItem(KEY);
     if (guardado !== VER) {
@@ -53,7 +53,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Playfair+Display:ital,wght@1,900&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="css/pos.css?v=37" />
+<link rel="stylesheet" href="css/pos.css?v=40" />
 </head>
 <body>
 
@@ -89,38 +89,29 @@
 <!-- ════════════════════ LA CAJA ════════════════════ -->
 <main class="pos-caja" id="pos-caja" hidden>
 
+  <!-- ══ POS-62 · DISEÑO NUEVO (estilo PriceSmart con los colores de Casa Mota) ══
+       Barra del turno arriba · venta a la izquierda · botones de función en el
+       centro · cobro y teclado numérico a la derecha · ofertas abajo.
+       Los ids de siempre se conservan: pos.js los sigue usando igual. -->
   <header class="pos-top">
-    <span class="pos-top__marca">Casa Mota · Caja</span>
-    <span class="pos-top__dato">Cajera: <b id="pos-cajera">—</b></span>
+    <span class="pos-top__marca">
+      <span class="pos-top__logo"><img src="images/logo-casamota.png" alt="" onerror="this.style.display='none'" /></span>
+      <span class="pos-top__marca-txt">Casa Mota · Caja</span>
+    </span>
+    <span class="pos-top__dato"><small id="pos-fecha">—</small><b class="pos-reloj" id="pos-reloj">—</b></span>
+    <span class="pos-top__dato pos-top__dato--tienda"><small>Tienda</small><b>Hato Mayor del Rey</b></span>
+    <!-- POS-62 · número de esta computadora (1-4); se cambia pulsando aquí -->
+    <button type="button" class="pos-top__dato pos-top__caja" id="pos-btn-caja"
+            title="Número de esta caja. Pulse para cambiarlo (sin factura abierta)">
+      <small>Caja</small><b id="pos-caja-num">—</b>
+    </button>
+    <span class="pos-top__dato"><small>Catálogo</small><b><span id="pos-total-articulos">0</span> productos</b></span>
+    <span class="pos-top__dato"><small>Último NCF</small><b id="pos-ultimo-ncf">—</b></span>
     <span class="pos-top__sep"></span>
-    <span class="pos-top__dato">Catálogo: <b id="pos-total-articulos">0</b></span>
-    <!-- POS-60 · vuelve a leer los productos SIN recargar (no se pierde la factura) -->
-    <button type="button" class="pos-top__ver pos-top__refrescar" id="pos-btn-refrescar"
-            title="Actualizar productos y precios sin perder la factura en curso"
-            aria-label="Actualizar la lista de productos sin perder la factura en curso">
-      <span class="pos-top__refrescar-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></span> Actualizar productos
-    </button>
-    <!-- POS-44 · verificador de precio (también con F3) -->
-    <button type="button" class="pos-top__ver" id="pos-btn-ver" title="Verificar precio (F3)"
-            aria-label="Verificar precio de un artículo sin facturarlo (F3)">
-      <span aria-hidden="true">🏷️</span> Verificador <kbd class="pos-kbd-claro">F3</kbd>
-    </button>
-    <!-- POS-51 · cambiar la cantidad del último artículo (también con F5) -->
-    <button type="button" class="pos-top__ver pos-top__cant" id="pos-btn-cant" title="Cantidad del último artículo (F5)"
-            aria-label="Cambiar la cantidad del último artículo escaneado (F5)">
-      <span class="pos-top__cant-ico" aria-hidden="true"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M2 2 L10 10 M10 2 L2 10" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg></span> Cantidad <kbd class="pos-kbd-claro">F5</kbd>
-    </button>
-    <!-- POS-41 · calculadora de Windows (también con F1) -->
-    <button type="button" class="pos-top__calc" id="pos-btn-calc" title="Calculadora (F1)"
-            aria-label="Abrir la calculadora de Windows (F1)">
-      <img src="images/icono-calculadora.png" alt="" class="pos-top__calc-img" />
-      <kbd class="pos-kbd-claro">F1</kbd>
-    </button>
-    <!-- POS-14 · cierre de turno (también con F7) -->
-    <button type="button" class="pos-btn-grande pos-btn-azul pos-top__btn" id="pos-btn-cierre" title="Cierre de turno (F7)">
-      Cierre de turno <kbd>F7</kbd>
-    </button>
-    <span class="pos-reloj" id="pos-reloj">—</span>
+    <span class="pos-top__cajera" id="pos-top-cajera">
+      <span class="pos-top__avatar" id="pos-cajera-ini" aria-hidden="true">—</span>
+      <span class="pos-top__dato"><small>Cajera</small><b id="pos-cajera">—</b></span>
+    </span>
   </header>
 
   <!-- ── IZQUIERDA · la venta ── -->
@@ -131,47 +122,100 @@
 
     <div class="pos-lineas" id="pos-lineas"></div>
 
-    <div class="pos-totales">
-      <div class="pos-fila">
-        <span>Artículos</span><span id="pos-arts">0</span>
+    <!-- POS-62 · contadores grandes (PESO = el de la última etiqueta de báscula) -->
+    <div class="pos-contadores">
+      <div class="pos-ind">
+        <span class="pos-ind__tit">Artículos</span>
+        <span class="pos-ind__val" id="pos-ind-arts">0</span>
       </div>
-      <div class="pos-fila">
-        <span>Subtotal (sin ITBIS)</span><span>RD$ <span id="pos-base">0.00</span></span>
+      <div class="pos-ind">
+        <span class="pos-ind__tit">Líneas</span>
+        <span class="pos-ind__val" id="pos-ind-lineas">0</span>
       </div>
-      <div class="pos-fila">
-        <span>ITBIS</span><span>RD$ <span id="pos-itbis">0.00</span></span>
-      </div>
-      <div class="pos-fila pos-fila--neto">
-        <span>TOTAL</span><span>RD$ <span id="pos-neto">0.00</span></span>
-      </div>
-      <p class="pos-itbis-nota">Impuestos incluidos en el precio</p>
-
-      <div class="pos-acciones">
-        <button type="button" class="pos-cobrar" id="pos-cobrar" disabled title="Procesar pago (F9)">
-          Procesar pago <kbd>F9</kbd>
-        </button>
-        <button type="button" class="pos-btn-grande pos-btn-rojo pos-vaciar" id="pos-vaciar">Vaciar</button>
-      </div>
-    </div>
-  </section>
-
-  <!-- ── DERECHA · trabajo ── -->
-  <section class="pos-trabajo" aria-label="Escaneo y búsqueda">
-
-    <!-- POS-2 · Indicadores laterales, idea de la caja de la competencia.
-         PESO = el de la última etiqueta de báscula escaneada. -->
-    <div class="pos-indicadores">
       <div class="pos-ind">
         <span class="pos-ind__tit">Peso</span>
         <span class="pos-ind__val"><span id="pos-ind-peso">0.00</span> <small>lb</small></span>
         <span class="pos-ind__sub" id="pos-ind-peso-sub">Sin pesados</span>
       </div>
-      <div class="pos-ind">
-        <span class="pos-ind__tit">Artículos</span>
-        <span class="pos-ind__val" id="pos-ind-arts">0</span>
-        <span class="pos-ind__sub" id="pos-ind-lineas">0 líneas</span>
-      </div>
     </div>
+  </section>
+
+  <!-- ── CENTRO · botones de función (cada uno con su tecla) ── -->
+  <section class="pos-funciones" aria-label="Funciones de la caja">
+    <div class="pos-funciones__tit">Funciones <small>teclas F</small></div>
+    <div class="pos-rejilla">
+      <!-- POS-60/61 · lee los productos SIN recargar (no se pierde la factura) -->
+      <button type="button" class="pos-fbtn pos-fbtn--verde" id="pos-btn-refrescar"
+              title="Actualizar productos y precios sin perder la factura en curso (F2)">
+        <kbd>F2</kbd>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        Actualizar productos
+      </button>
+      <!-- POS-44 · verificador de precio -->
+      <button type="button" class="pos-fbtn pos-fbtn--gris" id="pos-btn-ver" title="Verificar precio sin facturar (F3)">
+        <kbd>F3</kbd>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.5" fill="#fff"/></svg>
+        Verificador de precio
+      </button>
+      <!-- POS-62 · anula el último artículo escaneado (pide la clave de un administrador) -->
+      <button type="button" class="pos-fbtn pos-fbtn--rojo" id="pos-btn-anular" title="Anular el último artículo escaneado (F4) · pide la clave de un administrador">
+        <kbd>F4</kbd>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18"/><path d="M8 7V4h8v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>
+        Anular último artículo
+      </button>
+      <!-- POS-51 · cantidad del último artículo -->
+      <button type="button" class="pos-fbtn pos-fbtn--gris" id="pos-btn-cant" title="Cantidad del último artículo (F5)">
+        <kbd>F5</kbd>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        Cantidad
+      </button>
+      <!-- POS-62 · el buscador por nombre se abre en una ventana -->
+      <button type="button" class="pos-fbtn pos-fbtn--gris" id="pos-btn-buscar" title="Buscar un producto por su nombre (para los que no tienen código)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        Buscar por nombre
+      </button>
+      <!-- POS-41 · calculadora de Windows -->
+      <button type="button" class="pos-fbtn pos-fbtn--gris" id="pos-btn-calc" title="Calculadora de Windows (F1)">
+        <kbd>F1</kbd>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h1M12 12h1M16 12h0M8 16h1M12 16h1M16 16h0"/></svg>
+        Calculadora
+      </button>
+      <!-- POS-12 · vaciar toda la factura (pide la clave de un administrador) -->
+      <button type="button" class="pos-fbtn pos-fbtn--rojo" id="pos-vaciar" title="Vaciar toda la factura · pide la clave de un administrador">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l2.7 12.4a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 2-1.6L22 7H6"/><path d="M11 9l5 5M16 9l-5 5"/></svg>
+        Vaciar venta
+      </button>
+      <!-- POS-14 · cierre de turno -->
+      <button type="button" class="pos-fbtn pos-fbtn--azul" id="pos-btn-cierre" title="Cierre de turno (F7)">
+        <kbd>F7</kbd>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 14h3M8 17h6"/></svg>
+        Cierre de turno
+      </button>
+      <!-- POS-62 · salir de la caja (solo sin factura abierta) -->
+      <button type="button" class="pos-fbtn pos-fbtn--naranja pos-fbtn--ancho" id="pos-btn-salir" title="Salir de la caja (cerrar la sesión de la cajera)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        Salir
+      </button>
+    </div>
+
+    <!-- Foto del último producto · lo pidió el dueño -->
+    <div class="pos-ultimo" id="pos-ultimo" hidden></div>
+  </section>
+
+  <!-- ── DERECHA · cobro, escaneo y teclado numérico ── -->
+  <section class="pos-cobro" aria-label="Cobro y escaneo">
+    <div class="pos-totales">
+      <div class="pos-fila"><span>Subtotal (sin ITBIS)</span><b>RD$ <span id="pos-base">0.00</span></b></div>
+      <div class="pos-fila"><span>ITBIS</span><b>RD$ <span id="pos-itbis">0.00</span></b></div>
+      <!-- POS-62 · lo que ahorra el cliente con las ofertas (precio anterior − precio de oferta) -->
+      <div class="pos-fila pos-fila--ahorro"><span>Ahorro en ofertas</span><b>RD$ <span id="pos-ahorro">0.00</span></b></div>
+      <p class="pos-itbis-nota">Impuestos incluidos en el precio</p>
+    </div>
+
+    <button type="button" class="pos-cobrar" id="pos-cobrar" disabled title="Procesar pago (F9)">
+      <span class="pos-cobrar__tit">PROCESAR PAGO <kbd>F9</kbd></span>
+      <span class="pos-cobrar__total">RD$ <span id="pos-neto">0.00</span></span>
+    </button>
 
     <div class="pos-escaneo">
       <!-- POS-57 · pedido del dueño: campo en blanco (sin texto de ayuda) y
@@ -193,24 +237,29 @@
         </svg>
       </label>
       <input type="text" id="pos-entrada" autocomplete="off"
-             autocapitalize="off" spellcheck="false" />
-      <p class="pos-escaneo__pista">
-        La pistola escribe aquí sola. También puede teclear el código y pulsar Enter.
-        Las etiquetas de báscula se reconocen solas.
-        <b>Varios iguales:</b> escanee uno y pulse <kbd class="pos-kbd-claro">F5</kbd> para poner la cantidad.
-        <b>Solo mirar el precio:</b> pulse <kbd class="pos-kbd-claro">F3</kbd> (no se factura).
-      </p>
+             autocapitalize="off" spellcheck="false"
+             placeholder="La pistola escribe aquí sola" />
     </div>
 
-    <!-- Foto del último producto · lo pidió el dueño -->
-    <div class="pos-ultimo" id="pos-ultimo" hidden></div>
-
-    <div class="pos-buscador">
-      <input type="text" id="pos-buscar" autocomplete="off"
-             placeholder="Buscar por nombre (para productos sin código)…" />
+    <!-- POS-62 · teclado numérico en pantalla. Listo para las pantallas táctiles;
+         hoy también funciona con el ratón. Escribe en el campo de escaneo. -->
+    <div class="pos-teclado" id="pos-teclado" aria-label="Teclado numérico">
+      <button type="button" class="pos-tecla" data-tecla="7">7</button>
+      <button type="button" class="pos-tecla" data-tecla="8">8</button>
+      <button type="button" class="pos-tecla" data-tecla="9">9</button>
+      <button type="button" class="pos-tecla pos-tecla--rojo" data-tecla="borrar" title="Borrar la última cifra" aria-label="Borrar la última cifra">⌫</button>
+      <button type="button" class="pos-tecla" data-tecla="4">4</button>
+      <button type="button" class="pos-tecla" data-tecla="5">5</button>
+      <button type="button" class="pos-tecla" data-tecla="6">6</button>
+      <button type="button" class="pos-tecla pos-tecla--peq" data-tecla="cant" title="Cantidad del último artículo (F5)">CANT.</button>
+      <button type="button" class="pos-tecla" data-tecla="1">1</button>
+      <button type="button" class="pos-tecla" data-tecla="2">2</button>
+      <button type="button" class="pos-tecla" data-tecla="3">3</button>
+      <button type="button" class="pos-tecla pos-tecla--intro" data-tecla="intro" title="Añadir el código escrito (Enter)">Intro</button>
+      <button type="button" class="pos-tecla pos-tecla--peq" data-tecla="limpiar" title="Borrar todo lo escrito">C</button>
+      <button type="button" class="pos-tecla" data-tecla="0">0</button>
+      <button type="button" class="pos-tecla" data-tecla=".">.</button>
     </div>
-
-    <div class="pos-resultados" id="pos-resultados"></div>
   </section>
 
   <!-- POS-2 · Franja de ofertas (abajo). Sale sola del catálogo: productos
@@ -347,6 +396,39 @@
   </div>
 </div>
 
+<!-- ════════════════════ POS-62 · BUSCAR POR NOMBRE (antes iba fijo a la derecha) ════════════════════ -->
+<div class="pos-modal" id="pos-modal-buscar" hidden role="dialog"
+     aria-modal="true" aria-labelledby="pos-buscar-tit">
+  <div class="pos-modal__caja pos-buscar">
+    <h2 id="pos-buscar-tit">🔍 Buscar por nombre</h2>
+    <p class="pos-ver__nota">Para los productos sin código. Escriba parte del nombre y pulse Enter; toque el producto para añadirlo.</p>
+    <div class="pos-buscador">
+      <input type="text" id="pos-buscar" autocomplete="off"
+             placeholder="Ej.: arroz, salami, cebolla…" />
+    </div>
+    <div class="pos-resultados" id="pos-resultados"></div>
+    <button type="button" class="pos-secundario pos-buscar__cerrar" id="pos-buscar-cerrar">Cerrar y seguir facturando (Esc)</button>
+  </div>
+</div>
+
+<!-- ════════════════════ POS-62 · NÚMERO DE ESTA CAJA (1 a 4) ════════════════════
+     Se guarda en ESTA computadora. Sale sola la primera vez; después se
+     cambia pulsando «Caja» en la barra de arriba (sin factura abierta). -->
+<div class="pos-modal" id="pos-modal-caja" hidden role="dialog"
+     aria-modal="true" aria-labelledby="pos-caja-tit">
+  <div class="pos-modal__caja pos-cajasel">
+    <h2 id="pos-caja-tit">¿Qué caja es esta computadora?</h2>
+    <p class="pos-ver__nota">Se guarda en esta computadora. Sale en la barra de arriba, en los tickets y en el cierre de turno.</p>
+    <div class="pos-cajasel__btns">
+      <button type="button" class="pos-cajasel__btn" data-caja="1">Caja 1</button>
+      <button type="button" class="pos-cajasel__btn" data-caja="2">Caja 2</button>
+      <button type="button" class="pos-cajasel__btn" data-caja="3">Caja 3</button>
+      <button type="button" class="pos-cajasel__btn" data-caja="4">Caja 4</button>
+    </div>
+    <button type="button" class="pos-secundario pos-cajasel__cancelar" id="pos-caja-cancelar" hidden>Cancelar</button>
+  </div>
+</div>
+
 <!-- ════════════════════ POS-38 · CAMBIAR CANTIDAD DEL ÚLTIMO ARTÍCULO (F5) ════════════════════ -->
 <div class="pos-modal" id="pos-modal-cant" hidden role="dialog"
      aria-modal="true" aria-labelledby="pos-cant-tit">
@@ -413,6 +495,6 @@
 <script src="js/auth.v33.js?v=308"></script>
 <!-- POS-3 · anuncios diseñados de la franja. Va ANTES de pos.js. -->
 <script src="js/pos-anuncios.js?v=3"></script>
-<script src="js/pos.js?v=38"></script>
+<script src="js/pos.js?v=40"></script>
 </body>
 </html>

@@ -754,6 +754,212 @@ kbd {
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
+ * POS-62 · DISEÑO NUEVO (estilo PriceSmart con los colores de Casa Mota)
+ *   venta (izquierda) · funciones (centro) · cobro y teclado (derecha)
+ *   Va al final: pisa las reglas viejas de la barra, los totales y el cobro.
+ * ══════════════════════════════════════════════════════════════════════════ */
+/* POS-63 · el dueño: sobraba espacio entre la descripción y la cantidad.
+ * La venta tiene un ANCHO MÁXIMO (600 px) y lo que sobra va a la columna de
+ * botones (1fr), que así crecen. */
+.pos-caja {
+  grid-template-columns: minmax(420px, 600px) minmax(260px, 1fr) 360px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  column-gap: 10px;
+  background: #eef1f4;
+}
+
+/* ── Barra del turno ── */
+.pos-top { gap: 22px; padding: 7px 18px; min-height: 54px; }
+.pos-top__marca { display: flex; align-items: center; gap: 10px; font-weight: 800; white-space: nowrap; }
+.pos-top__logo {
+  width: 36px; height: 36px; border-radius: 9px; background: #fff; flex: 0 0 36px;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.pos-top__logo img { width: 32px; height: 32px; object-fit: contain; }
+.pos-top__dato {
+  display: flex; flex-direction: column; line-height: 1.2; font-size: .86rem; white-space: nowrap;
+  opacity: 1;
+}
+.pos-top__dato small { font-size: .7rem; opacity: .8; font-weight: 600; }
+.pos-top__dato b { font-weight: 700; }
+.pos-top .pos-reloj { font-size: .9rem; }
+/* «Caja N» es un botón (para cambiar el número) con aspecto de dato */
+.pos-top__caja {
+  background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.35); color: #fff;
+  border-radius: 8px; padding: 3px 12px; cursor: pointer; font: inherit; text-align: left;
+}
+.pos-top__caja b { font-size: 1.05rem; }
+.pos-top__caja:hover { background: rgba(255,255,255,.24); }
+.pos-top__caja:focus-visible { outline: 3px solid #ffd54a; outline-offset: 2px; }
+.pos-top__cajera { display: flex; align-items: center; gap: 9px; }
+.pos-top__avatar {
+  width: 34px; height: 34px; border-radius: 50%; flex: 0 0 34px;
+  background: rgba(255,255,255,.2); border: 2px solid rgba(255,255,255,.6);
+  display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: .82rem;
+}
+
+/* ── Izquierda · la venta ── */
+.pos-venta {
+  margin: 10px 0 10px 10px; border: 0; border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(0,0,0,.08);
+}
+.pos-venta__cab { padding: 10px 14px 6px; }
+.pos-tabla td { vertical-align: middle; padding: 7px 6px; }
+.pos-td-foto { width: 46px; }
+.pos-lfoto {
+  width: 40px; height: 40px; border-radius: 8px; object-fit: contain; display: block;
+  background: #f3f4f6;
+}
+.pos-lfoto--letra {
+  display: flex; align-items: center; justify-content: center;
+  color: var(--pos-verde); font-weight: 800; font-size: .95rem; background: #e8f5ec;
+}
+.pos-lcod { display: block; font-size: .72rem; color: #9ca3af; font-variant-numeric: tabular-nums; }
+.pos-oferta {
+  display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 4px;
+  background: #fff1e0; color: var(--pos-naranja); font-size: .62rem; font-weight: 800; vertical-align: middle;
+}
+.pos-tr--ultima td { background: #e8f5ec; }
+.pos-tr--ultima td:first-child { box-shadow: inset 4px 0 0 var(--pos-verde); }
+.pos-contadores {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  border-top: 1px solid var(--pos-linea);
+}
+.pos-contadores .pos-ind {
+  border: 0; border-right: 1px solid var(--pos-linea); border-radius: 0;
+  min-height: 74px; padding: 6px 8px; background: transparent;
+}
+.pos-contadores .pos-ind:last-child { border-right: 0; }
+.pos-contadores .pos-ind__val { color: var(--pos-verde); font-size: 1.9rem; }
+
+/* ── Centro · funciones ── */
+.pos-funciones { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; min-height: 0; overflow-y: auto; }
+.pos-funciones__tit {
+  background: var(--pos-verde2); color: #fff; border-radius: 10px; padding: 9px 12px;
+  font-weight: 700; font-size: .92rem; display: flex; justify-content: space-between; align-items: center;
+}
+.pos-funciones__tit small { font-size: .72rem; opacity: .8; font-weight: 600; }
+.pos-rejilla { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pos-fbtn {
+  position: relative; border: 0; border-radius: 12px; color: #fff; cursor: pointer; font: inherit;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
+  min-height: 100px; padding: 14px 8px 10px; text-align: center;
+  font-size: .92rem; font-weight: 700; line-height: 1.15;
+  box-shadow: 0 2px 0 rgba(0,0,0,.15);
+}
+.pos-fbtn svg { width: 32px; height: 32px; flex: 0 0 auto; }
+.pos-fbtn kbd { position: absolute; top: 6px; right: 7px; margin: 0; font-size: .72rem; padding: 0 5px; }
+.pos-fbtn:active { transform: translateY(1px); box-shadow: none; }
+.pos-fbtn:focus-visible { outline: 3px solid #ffd54a; outline-offset: 2px; }
+.pos-fbtn:disabled { opacity: .7; cursor: wait; }
+.pos-fbtn--verde   { background: var(--pos-verde); }
+.pos-fbtn--verde:hover   { background: var(--pos-verde2); }
+.pos-fbtn--gris    { background: #374151; }
+.pos-fbtn--gris:hover    { background: #1f2937; }
+.pos-fbtn--rojo    { background: var(--pos-rojo); }
+.pos-fbtn--rojo:hover    { background: #93190f; }
+.pos-fbtn--azul    { background: #2f8fd8; }
+.pos-fbtn--azul:hover    { background: #1f7cc2; }
+.pos-fbtn--naranja { background: var(--pos-naranja); }
+.pos-fbtn--naranja:hover { background: #b86304; }
+.pos-fbtn--ancho { grid-column: 1 / -1; flex-direction: row; min-height: 58px; font-size: 1rem; }
+.pos-fbtn--ancho svg { width: 26px; height: 26px; }
+/* Pantallas anchas (1600 px o más): tres botones por fila */
+@media (min-width: 1600px) {
+  .pos-rejilla { grid-template-columns: repeat(3, 1fr); }
+  .pos-fbtn { min-height: 110px; font-size: 1rem; }
+}
+/* «Actualizar productos»: la flecha gira mientras lee la base (clase de POS-60) */
+.pos-top__refrescar--girando svg { animation: pos-girar .9s linear infinite; }
+/* El último producto, debajo de los botones */
+.pos-funciones .pos-ultimo { padding: 8px; gap: 9px; }
+.pos-funciones .pos-ultimo__img,
+.pos-funciones .pos-ultimo__sinfoto { width: 52px; height: 52px; flex: 0 0 52px; font-size: 1.4rem; }
+.pos-funciones .pos-ultimo__txt b { font-size: .84rem; line-height: 1.2; }
+.pos-funciones .pos-ultimo__txt span { font-size: .78rem; }
+
+/* ── Derecha · cobro, escaneo y teclado ── */
+.pos-cobro { display: flex; flex-direction: column; gap: 8px; padding: 10px 10px 10px 0; min-height: 0; }
+.pos-cobro .pos-totales {
+  border: 0; border-radius: 12px; background: #fff; padding: 10px 14px 6px;
+  box-shadow: 0 1px 3px rgba(0,0,0,.08);
+}
+.pos-cobro .pos-fila { font-size: .88rem; color: #4b5563; margin-bottom: 4px; }
+.pos-cobro .pos-fila b { color: var(--pos-tinta); font-variant-numeric: tabular-nums; }
+.pos-fila--ahorro b { color: var(--pos-naranja) !important; }
+.pos-fila--sinahorro { opacity: .45; }
+.pos-cobro .pos-itbis-nota { margin: 2px 0 0; font-size: .72rem; }
+/* El total a cobrar, grande y verde (el recuadro «PAGAR SALDO» de la referencia) */
+.pos-cobro .pos-cobrar {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  background: linear-gradient(160deg, #1f9a4c, var(--pos-verde)); color: #fff;
+  border-radius: 12px; padding: 10px 14px; min-height: 0;
+  box-shadow: 0 6px 16px rgba(26,124,62,.35);
+}
+.pos-cobro .pos-cobrar:hover:not(:disabled) { background: linear-gradient(160deg, #1a8a43, var(--pos-verde2)); }
+.pos-cobro .pos-cobrar:disabled {
+  background: linear-gradient(160deg, #6b9b7c, #5d8a6d); cursor: not-allowed; box-shadow: none;
+}
+.pos-cobrar__tit { font-size: .82rem; font-weight: 800; letter-spacing: .08em; }
+.pos-cobrar__total {
+  font-size: 2.3rem; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums;
+  /* Sin recortar: una cifra cortada se leería como buena */
+  white-space: nowrap;
+}
+.pos-cobro .pos-escaneo label { font-size: .82rem; margin-bottom: 4px; }
+.pos-cobro .pos-escaneo input { padding: 11px 12px; font-size: 1.15rem; }
+.pos-teclado {
+  flex: 1; min-height: 0;
+  display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: minmax(40px, 1fr); gap: 7px;
+}
+.pos-tecla {
+  border: 0; border-radius: 10px; background: #374151; color: #fff; cursor: pointer;
+  font: inherit; font-size: 1.35rem; font-weight: 700;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 2px 0 rgba(0,0,0,.2);
+}
+.pos-tecla:hover { background: #1f2937; }
+.pos-tecla:active { transform: translateY(1px); box-shadow: none; }
+.pos-tecla--peq { font-size: .8rem; background: #4b5563; }
+.pos-tecla--rojo { background: var(--pos-rojo); }
+.pos-tecla--rojo:hover { background: #93190f; }
+.pos-tecla--intro { background: var(--pos-verde); grid-row: span 2; font-size: 1rem; }
+.pos-tecla--intro:hover { background: var(--pos-verde2); }
+
+/* ── Ofertas: franja algo más baja para dejar sitio al teclado ── */
+.pos-promo { min-height: 112px; padding: 8px 22px; }
+.pos-promo__img { width: 92px; height: 92px; flex-basis: 92px; }
+.pos-promo__logo-marco { height: 92px; }
+
+/* ── Ventanas nuevas: buscar por nombre y número de caja ── */
+.pos-modal__caja.pos-buscar { max-width: 760px; display: flex; flex-direction: column; max-height: 86vh; }
+.pos-buscar h2 { margin-bottom: 4px; }
+.pos-buscar .pos-buscador { margin-bottom: 10px; }
+.pos-buscar .pos-resultados { flex: 1; min-height: 120px; max-height: 52vh; margin-bottom: 12px; }
+.pos-buscar__cerrar { width: 100%; min-height: 50px; padding: 12px; }
+.pos-modal__caja.pos-cajasel { max-width: 460px; text-align: center; }
+.pos-cajasel h2 { margin-bottom: 6px; }
+.pos-cajasel__btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0 12px; }
+.pos-cajasel__btn {
+  min-height: 72px; border: 2px solid var(--pos-linea); border-radius: 12px; background: #fff;
+  font: inherit; font-size: 1.25rem; font-weight: 800; color: var(--pos-tinta); cursor: pointer;
+}
+.pos-cajasel__btn:hover, .pos-cajasel__btn:focus-visible { border-color: var(--pos-verde); background: #e8f5ec; outline: none; }
+.pos-cajasel__btn--activa { border-color: var(--pos-verde); background: var(--pos-verde); color: #fff; }
+.pos-cajasel__cancelar { width: 100%; min-height: 48px; padding: 10px; }
+
+/* Monitores medianos (1280 o menos): todo un poco más compacto */
+@media (max-width: 1280px) {
+  .pos-caja { grid-template-columns: minmax(400px, 560px) minmax(240px, 1fr) 320px; }
+  .pos-top { gap: 12px; padding: 7px 12px; }
+  .pos-top__dato { font-size: .8rem; }
+  .pos-top__marca-txt { display: none; }   /* queda el logo; todos los datos se ven */
+  .pos-cobrar__total { font-size: 2rem; }
+  .pos-fbtn { min-height: 90px; font-size: .84rem; }
+  .pos-fbtn svg { width: 28px; height: 28px; }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
  * PANTALLAS ESTRECHAS
  * Un monitor de caja suele ser 1024×768 o mayor. Por debajo de 900 px se
  * apila, para que un portátil pequeño siga siendo usable.
@@ -761,9 +967,13 @@ kbd {
 @media (max-width: 900px) {
   .pos-caja {
     grid-template-columns: 1fr;
-    grid-template-rows: auto auto 1fr;
+    grid-template-rows: auto;
     overflow-y: auto;
   }
-  .pos-venta { border-right: 0; border-bottom: 1px solid var(--pos-linea); }
+  .pos-top { flex-wrap: wrap; }
+  .pos-venta { margin: 10px; border-bottom: 1px solid var(--pos-linea); }
   .pos-lineas { max-height: 38vh; }
+  .pos-funciones, .pos-cobro { padding: 0 10px 10px; overflow: visible; }
+  .pos-rejilla { grid-template-columns: repeat(4, 1fr); }
+  .pos-teclado { grid-auto-rows: 52px; }
 }
