@@ -12,7 +12,7 @@
      sesión no coincide, se recarga sin caché UNA vez. Sin esto, una cajera
      con la pestaña abierta desde ayer seguiría con el JS viejo. */
   (function () {
-    var VER = 'POS-59';
+    var VER = 'POS-60';
     var KEY = 'cm_pos_ver';
     var guardado = sessionStorage.getItem(KEY);
     if (guardado !== VER) {
@@ -53,7 +53,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Playfair+Display:ital,wght@1,900&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="css/pos.css?v=35" />
+<link rel="stylesheet" href="css/pos.css?v=37" />
 </head>
 <body>
 
@@ -94,6 +94,12 @@
     <span class="pos-top__dato">Cajera: <b id="pos-cajera">—</b></span>
     <span class="pos-top__sep"></span>
     <span class="pos-top__dato">Catálogo: <b id="pos-total-articulos">0</b></span>
+    <!-- POS-60 · vuelve a leer los productos SIN recargar (no se pierde la factura) -->
+    <button type="button" class="pos-top__ver pos-top__refrescar" id="pos-btn-refrescar"
+            title="Actualizar productos y precios sin perder la factura en curso"
+            aria-label="Actualizar la lista de productos sin perder la factura en curso">
+      <span class="pos-top__refrescar-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></span> Actualizar productos
+    </button>
     <!-- POS-44 · verificador de precio (también con F3) -->
     <button type="button" class="pos-top__ver" id="pos-btn-ver" title="Verificar precio (F3)"
             aria-label="Verificar precio de un artículo sin facturarlo (F3)">
@@ -407,6 +413,6 @@
 <script src="js/auth.v33.js?v=308"></script>
 <!-- POS-3 · anuncios diseñados de la franja. Va ANTES de pos.js. -->
 <script src="js/pos-anuncios.js?v=3"></script>
-<script src="js/pos.js?v=37"></script>
+<script src="js/pos.js?v=38"></script>
 </body>
 </html>

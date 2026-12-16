@@ -2044,7 +2044,53 @@
     pitar(precio <= 0);
   }
 
+  /* POS-60 · Botón «Actualizar productos» (pedido del dueño, 16-dic).
+   * Vuelve a leer el catálogo de la base SIN recargar la página, así no se
+   * pierde la factura que se está escaneando. Las líneas ya escaneadas NO se
+   * tocan (se quedan con el precio con que entraron); lo nuevo vale para lo
+   * que se escanee después. Si falla la conexión, se queda el catálogo viejo. */
+  var _refrescando = false;
+  async function refrescarCatalogo() {
+    if (_refrescando) { return; }
+    if (hayVentanaAbierta()) { avisar('Cierre la ventana abierta antes de actualizar', 'error'); return; }
+    _refrescando = true;
+    var btn = $('pos-btn-refrescar');
+    if (btn) { btn.disabled = true; btn.classList.add('pos-top__refrescar--girando'); }
+    avisar('Actualizando productos…', 'info');
+    try {
+      var lista = await DB.getProducts({ full: true, costos: false });
+      if (!lista || !lista.length) { throw new Error('lista vacía'); }
+      // Cuántos cambiaron de precio, para informar de verdad
+      var antes = {};
+      for (var i = 0; i < _productos.length; i++) { antes[_productos[i].id] = _productos[i]; }
+      var cambiados = 0, nuevos = 0;
+      for (var j = 0; j < lista.length; j++) {
+        var v = antes[lista[j].id];
+        if (!v) { nuevos++; }
+        else if (Number(v.price) !== Number(lista[j].price) || v.itbis_tasa !== lista[j].itbis_tasa ||
+                 (v.barcode || '') !== (lista[j].barcode || '')) { cambiados++; }
+      }
+      _productos = lista;
+      indexar();
+      montarPromo();
+      $('pos-total-articulos').textContent = _productos.length;
+      var partes = [];
+      if (cambiados) { partes.push(cambiados + (cambiados === 1 ? ' con cambios' : ' con cambios')); }
+      if (nuevos)    { partes.push(nuevos + (nuevos === 1 ? ' nuevo' : ' nuevos')); }
+      avisar('Productos actualizados: ' + _productos.length +
+             (partes.length ? ' (' + partes.join(', ') + ')' : ' (ningún cambio)') +
+             (_lineas.length ? '. La factura en curso se conserva.' : ''), 'ok');
+    } catch (e) {
+      avisar('No se pudo actualizar: revise la conexión. Se sigue con la lista anterior.', 'error');
+    } finally {
+      _refrescando = false;
+      if (btn) { btn.disabled = false; btn.classList.remove('pos-top__refrescar--girando'); }
+      var inp = $('pos-entrada'); if (inp && !hayVentanaAbierta()) { inp.focus(); }
+    }
+  }
+
   function montarVerificador() {
+    on('pos-btn-refrescar', 'click', refrescarCatalogo);   // POS-60
     on('pos-btn-ver', 'click', function () { if (!hayVentanaAbierta()) { abrirVerificador(); } });
     on('pos-ver-cerrar', 'click', cerrarVerificador);
     on('pos-ver-cod', 'keydown', function (ev) {

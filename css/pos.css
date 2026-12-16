@@ -175,6 +175,18 @@ kbd {
   background: var(--pos-verde);
 }
 .pos-top__cant .pos-top__cant-ico svg { display: block; }
+/* POS-60 · botón «Actualizar productos»: mismo botón blanco + círculo verde con flecha.
+   Mientras lee la base, la flecha gira. */
+.pos-top__refrescar .pos-top__refrescar-ico {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 50%; flex-shrink: 0;
+  background: var(--pos-verde);
+}
+.pos-top__refrescar .pos-top__refrescar-ico svg { display: block; }
+.pos-top__refrescar { white-space: nowrap; flex-shrink: 0; }   /* en una sola línea, como los demás */
+.pos-top__refrescar:disabled { opacity: .7; cursor: wait; }
+.pos-top__refrescar--girando .pos-top__refrescar-ico svg { animation: pos-girar .9s linear infinite; }
+@keyframes pos-girar { to { transform: rotate(360deg); } }
 /* «Vaciar» ocupa su columna sin estirarse a todo el ancho. */
 .pos-vaciar { width: auto; min-height: 58px; padding: 17px 20px; }
 .pos-cierre__acciones { margin-bottom: 14px; }
