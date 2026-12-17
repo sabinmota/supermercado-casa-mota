@@ -1788,11 +1788,17 @@
                ent.placeholder = 'Límite de facturación alcanzado'; }
   }
 
+  /* POS-64 · pedido del dueño (16-dic): el contador «ITBIS RD$ … / …» YA NO se
+   * muestra en la barra de la caja (las cajeras no deben verlo). El límite
+   * sigue funcionando igual: se consulta cada minuto, la base lo comprueba al
+   * cobrar y, al llegar, sale la hoja roja «Llegamos al límite de facturación». */
+  var MOSTRAR_LIMITE_ARRIBA = false;
+
   function pintarTopLimite() {
     var top = document.querySelector('.pos-top');
     if (!top) { return; }
     var el = $('pos-top-limite');
-    if (!_limite.valor) { if (el) { el.remove(); } return; }
+    if (!MOSTRAR_LIMITE_ARRIBA || !_limite.valor) { if (el) { el.remove(); } return; }
     if (!el) {
       el = document.createElement('span');
       el.id = 'pos-top-limite';
@@ -2531,6 +2537,7 @@
    *    con «--kiosk-printing» (ver el README).
    * ════════════════════════════════════════════════════════════════════════ */
   var _cierre = null;
+  var _cierreDia = '';   // POS-66 · día que se está cerrando (para la confirmación)
   var MENSAJES_CIERRE = {
     SIN_VENTAS:        'No hay ventas en este turno: no hay nada que cerrar.',
     FONDO_INVALIDO:    'El fondo de caja no es válido.',
@@ -2560,6 +2567,7 @@
     on('pos-cierre-cancelar', 'click', cerrarVentanaCierre);
     on('pos-cierre-aceptar', 'click', confirmarCierre);
     on('pos-cierre-listo', 'click', cerrarVentanaCierre);
+    on('pos-cierre-siguiente', 'click', abrirCierre);   // POS-66 · siguiente día pendiente / hoy
     on('pos-cierre-imprimir', 'click', function () { if (_cierre) { imprimirCierre(_cierre); } });
     on('pos-cierre-fondo', 'keydown', function (ev) {
       if (ev.key === 'Enter') { ev.preventDefault(); confirmarCierre(); }
@@ -2585,15 +2593,40 @@
     try {
       var r = await rpcCierre('pos_resumen_turno', { p_vale: (typeof _valeAdmin === 'function') ? _valeAdmin() : '' });
       var n = Number(r.ventas) || 0, an = Number(r.anuladas) || 0;
+      /* POS-65 · (seguridad/127) el cierre es SOLO del día. Si la cajera tiene
+       * ventas de días anteriores sin cerrar, NO entran: se avisa y se consultan
+       * en el panel (Ventas POS). */
+      var pend = r.pendientes && Number(r.pendientes.ventas) > 0 ? r.pendientes : null;
+      var avisoPend;
+      if (r.pendiente) {
+        /* POS-66 · (seguridad/128, opción A del dueño) hay días sin cerrar: la
+         * base devuelve el MÁS ANTIGUO. Se cierra aparte, con su fondo y su
+         * recibo; después el siguiente y al final el de hoy. */
+        var nd = Number(r.dias_pendientes) || 1;
+        avisoPend = '<p class="pos-cierre__pend">⚠️ <b>Día sin cerrar: ' + esc(r.dia) + '</b>' +
+          (nd > 1 ? ' (1 de ' + nd + ' días pendientes)' : '') +
+          '. Se cierra aparte: escriba el fondo con que empezó <b>ese día</b>. ' +
+          'Después se cierra ' + (nd > 1 ? 'el siguiente día pendiente' : 'el día de hoy') + '.</p>';
+      } else {
+        avisoPend = pend
+          ? '<p class="pos-cierre__pend">⚠️ Tiene <b>' + Number(pend.ventas) + (Number(pend.ventas) === 1 ? ' venta' : ' ventas') +
+            '</b> de días anteriores sin cerrar (RD$ ' + dinero(pend.total) +
+            (pend.primero ? ', del ' + esc(pend.primero) + (pend.ultimo && pend.ultimo !== pend.primero ? ' al ' + esc(pend.ultimo) : '') : '') +
+            '). <b>No entran en este cierre</b>: avísele al administrador.</p>'
+          : '';
+      }
+      _cierreDia = r.dia || '';
       if (!n && !an) {
-        $('pos-cierre-resumen').textContent = MENSAJES_CIERRE.SIN_VENTAS;
+        $('pos-cierre-resumen').innerHTML = esc(r.dia ? 'No hay ventas hoy (' + r.dia + '): no hay nada que cerrar.' : MENSAJES_CIERRE.SIN_VENTAS) + avisoPend;
         return;
       }
       $('pos-cierre-resumen').innerHTML =
+        (r.dia ? '<div class="f"><span>Día</span><b>' + esc(r.dia) + (r.pendiente ? ' (pendiente)' : '') + '</b></div>' : '') +
         '<div class="f"><span>Ventas del turno</span><b>' + n + '</b></div>' +
         (an ? '<div class="f"><span>Anuladas (no suman)</span><b>' + an + '</b></div>' : '') +
         '<div class="f"><span>Total vendido</span><b>RD$ ' + dinero(r.total) + '</b></div>' +
-        '<div class="f"><span>En efectivo</span><b>RD$ ' + dinero(r.efectivo) + '</b></div>';
+        '<div class="f"><span>En efectivo</span><b>RD$ ' + dinero(r.efectivo) + '</b></div>' +
+        avisoPend;
       $('pos-cierre-aceptar').disabled = false;
       $('pos-cierre-fondo').focus();
     } catch (e) {
@@ -2615,7 +2648,8 @@
     if (!isFinite(fondo) || fondo < 0) {
       err.textContent = MENSAJES_CIERRE.FONDO_INVALIDO; err.hidden = false; return;
     }
-    if (!window.confirm('¿Cerrar el turno con un fondo inicial de RD$ ' + dinero(fondo) + '?\n' +
+    if (!window.confirm('¿Cerrar el turno' + (_cierreDia ? ' del ' + _cierreDia : '') +
+                        ' con un fondo inicial de RD$ ' + dinero(fondo) + '?\n' +
                         'Después de cerrarlo no se puede cambiar.')) { return; }
     btn.disabled = true; btn.textContent = 'Cerrando…'; err.hidden = true;
     try {
@@ -2638,7 +2672,10 @@
     function f(a, b, fuerte) { return '<div class="f' + (fuerte ? ' g' : '') + '"><span>' + a + '</span><b>' + b + '</b></div>'; }
     var tk = (r.primer_ticket !== null && r.primer_ticket !== undefined)
       ? String(r.primer_ticket).padStart(6, '0') + ' a ' + String(r.ultimo_ticket).padStart(6, '0') : '—';
-    return f('Desde', esc(r.desde || '—')) + f('Hasta', esc(r.hasta)) +
+    // POS-65 · el día del cierre (los 10 primeros caracteres de «hasta»: DD/MM/YYYY)
+    var dia = String(r.hasta || '').slice(0, 10);
+    return (dia ? f('Día', esc(dia), true) : '') +
+           f('Desde', esc(r.desde || '—')) + f('Hasta', esc(r.hasta)) +
            f('Tickets', tk) + f('Ventas', esc(r.ventas)) +
            (Number(r.anuladas) ? f('Anuladas (no suman)', esc(r.anuladas) + ' · RD$ ' + dinero(r.anulado_total)) : '') +
            '<hr>' +
@@ -2658,6 +2695,16 @@
     $('pos-cierre-tabla').innerHTML = filasCierre(r);
     $('pos-cierre-paso1').hidden = true;
     $('pos-cierre-paso2').hidden = false;
+    /* POS-66 · se cerró un día pendiente: botón para seguir con el siguiente
+     * (o con el de hoy). Sin el SQL 128, `pendiente` no viene y no sale. */
+    var sig = $('pos-cierre-siguiente');
+    if (sig) {
+      var q = Number(r.quedan) || 0;
+      sig.hidden = !r.pendiente;
+      sig.textContent = q > 0
+        ? 'Cerrar el siguiente día pendiente (quedan ' + q + ')'
+        : 'Cerrar ahora el día de hoy';
+    }
     $('pos-cierre-imprimir').focus();
   }
 

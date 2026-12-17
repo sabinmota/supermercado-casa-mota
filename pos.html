@@ -12,7 +12,7 @@
      sesión no coincide, se recarga sin caché UNA vez. Sin esto, una cajera
      con la pestaña abierta desde ayer seguiría con el JS viejo. */
   (function () {
-    var VER = 'POS-62';
+    var VER = 'POS-67';
     var KEY = 'cm_pos_ver';
     var guardado = sessionStorage.getItem(KEY);
     if (guardado !== VER) {
@@ -53,7 +53,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Playfair+Display:ital,wght@1,900&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="css/pos.css?v=40" />
+<link rel="stylesheet" href="css/pos.css?v=43" />
 </head>
 <body>
 
@@ -475,6 +475,8 @@
         <button type="button" class="pos-btn-grande pos-btn-azul" id="pos-cierre-imprimir">Imprimir cierre</button>
         <button type="button" class="pos-btn-grande" id="pos-cierre-listo">Listo</button>
       </div>
+      <!-- POS-66 · opción A: tras cerrar un día pendiente, seguir con el siguiente (o con hoy) -->
+      <button type="button" class="pos-btn-grande pos-cierre__siguiente" id="pos-cierre-siguiente" hidden>Cerrar el siguiente día pendiente</button>
       <div class="pos-cierre__tabla" id="pos-cierre-tabla"></div>
     </div>
   </div>
@@ -495,6 +497,6 @@
 <script src="js/auth.v33.js?v=308"></script>
 <!-- POS-3 · anuncios diseñados de la franja. Va ANTES de pos.js. -->
 <script src="js/pos-anuncios.js?v=3"></script>
-<script src="js/pos.js?v=40"></script>
+<script src="js/pos.js?v=43"></script>
 </body>
 </html>

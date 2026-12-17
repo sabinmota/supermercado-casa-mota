@@ -323,6 +323,16 @@
 .vp-tab--activa { color: #1a7c3e; border-bottom-color: #1a7c3e; }
 .vp-tab i { margin-right: 6px; }
 .vp-kpis--4 { grid-template-columns: 1.2fr repeat(3, 1fr); }
+/* 604 · filtros del historial de cierres (personal + desde/hasta + atajos) */
+.vc-filtros {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px;
+  margin: 14px 0 0; padding: 12px 14px; background: #fff;
+  border: 1px solid #e5e7eb; border-radius: 14px;
+}
+.vc-filtro { display: flex; flex-direction: column; gap: 4px; }
+.vc-filtro select { min-width: 230px; }
+.vc-rapidos { display: flex; gap: 6px; flex-wrap: wrap; }
+.vc-filtros--viejo { opacity: .5; pointer-events: none; }
 .vc-esperado { color: #1a7c3e; }
 .vc-cuadre { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
 .vc-cuadre__tabla { flex: 1; min-width: 320px; max-width: 520px; font-size: .88rem; line-height: 1.7; }

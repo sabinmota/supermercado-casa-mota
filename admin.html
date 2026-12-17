@@ -10,7 +10,7 @@
   <script>
     /* ── Forzar versión correcta ── */
     (function(){
-      const VER = '551';
+      const VER = '552';
       const KEY = 'cm_admin_ver';
       const stored = sessionStorage.getItem(KEY);
       if (stored !== VER) {
@@ -47,7 +47,7 @@
        usa el prefijo `dsh-`, sin compartir una sola clase con las otras 19
        pantallas. 🔴 Borrando esta línea, el panel vuelve exactamente a como
        estaba: el rediseño es reversible sin deshacer nada. -->
-  <link rel="stylesheet" href="css/panel-2026.css?v=20" />
+  <link rel="stylesheet" href="css/panel-2026.css?v=21" />
   <link rel="stylesheet" href="css/logo-animado.css?v=6" />
   <!-- 553 · Contabilidad -->
   <link rel="stylesheet" href="css/conta.css?v=20" />
@@ -3786,19 +3786,37 @@
 
       <!-- 472 · CIERRES DE TURNO (js/cierres-pos.js · RPC admin_cierres_pos, seguridad/76) -->
       <div id="vpPanelCierres" role="tabpanel" hidden>
+        <!-- 604 · HISTORIAL de cierres (seguridad/127 · admin_cierres_historial): por persona y rango de fechas -->
+        <div class="vc-filtros">
+          <label class="vc-filtro"><span class="vp-lbl">Personal</span>
+            <select id="vcPersona" class="form-input"><option value="">Todo el personal</option></select>
+          </label>
+          <label class="vc-filtro"><span class="vp-lbl">Desde</span>
+            <input type="date" id="vcDesde" class="form-input vp-dia" />
+          </label>
+          <label class="vc-filtro"><span class="vp-lbl">Hasta</span>
+            <input type="date" id="vcHasta" class="form-input vp-dia" />
+          </label>
+          <div class="vc-rapidos">
+            <button type="button" class="btn-secondary" data-vc-rango="hoy">Hoy</button>
+            <button type="button" class="btn-secondary" data-vc-rango="7">7 días</button>
+            <button type="button" class="btn-secondary" data-vc-rango="mes">Este mes</button>
+          </div>
+          <button type="button" class="btn-primary" id="vcBuscar"><i class="fas fa-magnifying-glass"></i> Buscar</button>
+        </div>
         <div class="vp-kpis vp-kpis--4">
-          <div class="vp-kpi vp-kpi--total"><span class="vp-kpi__lbl">Cierres del día</span><b id="vcNum">0</b><small id="vcCajeras">—</small></div>
+          <div class="vp-kpi vp-kpi--total"><span class="vp-kpi__lbl" id="vcNumLbl">Cierres</span><b id="vcNum">0</b><small id="vcCajeras">—</small></div>
           <div class="vp-kpi"><span class="vp-kpi__lbl">Total vendido</span><b id="vcTotal">RD$ 0.00</b></div>
           <div class="vp-kpi"><span class="vp-kpi__lbl">Efectivo que debe haber</span><b id="vcEsperado">RD$ 0.00</b><small>fondos + ventas en efectivo</small></div>
           <div class="vp-kpi vp-kpi--itbis"><span class="vp-kpi__lbl">ITBIS</span><b id="vcItbis">RD$ 0.00</b></div>
         </div>
         <div class="card">
-          <h3 class="vp-sub">Cierres de turno del día <small>(pulse un cierre para ver el cuadre completo)</small></h3>
+          <h3 class="vp-sub" id="vcTitulo">Cierres de turno <small>(pulse un cierre para ver el cuadre completo)</small></h3>
           <p id="vcEstado" class="vp-estado" hidden></p>
           <div class="table-wrapper">
             <table class="data-table vp-tabla" id="vcTabla">
               <thead><tr>
-                <th>Cierre</th><th>Hora</th><th>Cajera</th><th>Caja</th><th class="n">Ventas</th>
+                <th>Cierre</th><th>Fecha</th><th>Hora</th><th>Cajera</th><th>Caja</th><th class="n">Ventas</th>
                 <th class="n">Total vendido</th><th class="n">Fondo</th><th class="n">Debe haber en caja</th>
               </tr></thead>
               <tbody id="vcCuerpo"></tbody>
@@ -4227,7 +4245,7 @@
 <!-- 553e · «Referencia del proveedor» en la ficha (seguridad/113). DESPUÉS de solo-caja.js -->
 <script src="js/referencias-prov.js?v=1"></script>
   <!-- 472 · pestaña «Cierres de turno» de Ventas POS (fichero aparte) -->
-  <script src="js/cierres-pos.js?v=8"></script>
+  <script src="js/cierres-pos.js?v=9"></script>
   <!-- IA: qué modelo se usa. DEBE ir ANTES de ai.js, chat.js y del script
        de abajo (testAiConnection), que llaman a iaModeloTexto/iaLlamarGroq. -->
   <script src="js/ia-modelos.js?v=6"></script>
