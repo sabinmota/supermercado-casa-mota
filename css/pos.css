@@ -848,17 +848,20 @@ kbd {
 }
 .pos-funciones__tit small { font-size: .72rem; opacity: .8; font-weight: 600; }
 .pos-rejilla { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-/* POS-67 · el dueño: «quedaron muy grandes, redúcelos un cuarto» → alto, iconos y
- * letra ×0,75 (100→75 px, 32→24 px). */
+/* POS-68 · el dueño: el cuarto había que quitarlo a lo LARGO (de lado a lado),
+ * no a lo alto. Alto, iconos y letra vuelven a los de POS-63 y la columna de
+ * botones ocupa el 75 % del ancho (centrada): cada botón un cuarto más corto. */
+.pos-funciones { align-items: center; }
+.pos-funciones > * { width: 75%; }
 .pos-fbtn {
-  position: relative; border: 0; border-radius: 11px; color: #fff; cursor: pointer; font: inherit;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
-  min-height: 75px; padding: 10px 6px 8px; text-align: center;
-  font-size: .8rem; font-weight: 700; line-height: 1.15;
+  position: relative; border: 0; border-radius: 12px; color: #fff; cursor: pointer; font: inherit;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
+  min-height: 100px; padding: 14px 8px 10px; text-align: center;
+  font-size: .92rem; font-weight: 700; line-height: 1.15;
   box-shadow: 0 2px 0 rgba(0,0,0,.15);
 }
-.pos-fbtn svg { width: 24px; height: 24px; flex: 0 0 auto; }
-.pos-fbtn kbd { position: absolute; top: 5px; right: 6px; margin: 0; font-size: .64rem; padding: 0 4px; }
+.pos-fbtn svg { width: 32px; height: 32px; flex: 0 0 auto; }
+.pos-fbtn kbd { position: absolute; top: 6px; right: 7px; margin: 0; font-size: .72rem; padding: 0 5px; }
 .pos-fbtn:active { transform: translateY(1px); box-shadow: none; }
 .pos-fbtn:focus-visible { outline: 3px solid #ffd54a; outline-offset: 2px; }
 .pos-fbtn:disabled { opacity: .7; cursor: wait; }
@@ -874,12 +877,12 @@ kbd {
 .pos-fbtn--naranja:hover { background: #b86304; }
 /* POS-67 · doble clase: antes las reglas de pantalla ancha/estrecha le ponían a
  * «Salir» el mismo alto que a los demás (por eso se veía tan grande). */
-.pos-fbtn.pos-fbtn--ancho { grid-column: 1 / -1; flex-direction: row; min-height: 44px; font-size: .86rem; }
-.pos-fbtn.pos-fbtn--ancho svg { width: 20px; height: 20px; }
-/* Pantallas anchas (1600 px o más): tres botones por fila. POS-67 · alto 110 → 82 */
+.pos-fbtn.pos-fbtn--ancho { grid-column: 1 / -1; flex-direction: row; min-height: 58px; font-size: 1rem; }
+.pos-fbtn.pos-fbtn--ancho svg { width: 26px; height: 26px; }
+/* Pantallas anchas (1600 px o más): tres botones por fila (alto de POS-63) */
 @media (min-width: 1600px) {
   .pos-rejilla { grid-template-columns: repeat(3, 1fr); }
-  .pos-fbtn { min-height: 82px; font-size: .86rem; }
+  .pos-fbtn { min-height: 110px; font-size: 1rem; }
 }
 /* «Actualizar productos»: la flecha gira mientras lee la base (clase de POS-60) */
 .pos-top__refrescar--girando svg { animation: pos-girar .9s linear infinite; }
@@ -967,8 +970,8 @@ kbd {
   .pos-top__dato { font-size: .8rem; }
   .pos-top__marca-txt { display: none; }   /* queda el logo; todos los datos se ven */
   .pos-cobrar__total { font-size: 2rem; }
-  .pos-fbtn { min-height: 68px; font-size: .76rem; }   /* POS-67 · 90 → 68 */
-  .pos-fbtn svg { width: 21px; height: 21px; }
+  .pos-fbtn { min-height: 90px; font-size: .84rem; }   /* POS-68 · vuelve a 90 */
+  .pos-fbtn svg { width: 28px; height: 28px; }
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -986,6 +989,7 @@ kbd {
   .pos-venta { margin: 10px; border-bottom: 1px solid var(--pos-linea); }
   .pos-lineas { max-height: 38vh; }
   .pos-funciones, .pos-cobro { padding: 0 10px 10px; overflow: visible; }
+  .pos-funciones > * { width: 100%; }   /* POS-68 · en pantallas estrechas, todo el ancho */
   .pos-rejilla { grid-template-columns: repeat(4, 1fr); }
   .pos-teclado { grid-auto-rows: 52px; }
 }
