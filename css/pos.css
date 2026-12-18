@@ -769,8 +769,11 @@ kbd {
 /* POS-63 · el dueño: sobraba espacio entre la descripción y la cantidad.
  * La venta tiene un ANCHO MÁXIMO (600 px) y lo que sobra va a la columna de
  * botones (1fr), que así crecen. */
+/* POS-69 · el dueño: sobraba espacio a los lados de los botones. La columna de
+ * funciones tiene ahora un ancho FIJO justo para 3 botones y el resto va a la
+ * venta (izquierda). Sin huecos vacíos entre las tres partes. */
 .pos-caja {
-  grid-template-columns: minmax(420px, 600px) minmax(260px, 1fr) 360px;
+  grid-template-columns: minmax(420px, 1fr) 450px 360px;
   grid-template-rows: auto minmax(0, 1fr) auto;
   column-gap: 10px;
   background: #eef1f4;
@@ -847,12 +850,17 @@ kbd {
   font-weight: 700; font-size: .92rem; display: flex; justify-content: space-between; align-items: center;
 }
 .pos-funciones__tit small { font-size: .72rem; opacity: .8; font-weight: 600; }
-.pos-rejilla { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-/* POS-68 · el dueño: el cuarto había que quitarlo a lo LARGO (de lado a lado),
- * no a lo alto. Alto, iconos y letra vuelven a los de POS-63 y la columna de
- * botones ocupa el 75 % del ancho (centrada): cada botón un cuarto más corto. */
-.pos-funciones { align-items: center; }
-.pos-funciones > * { width: 75%; }
+/* POS-69 · siempre 3 botones por fila, en el orden del dueño:
+ *   F2 Actualizar · F3 Verificador · F4 Anular
+ *   F5 Cantidad   · Vaciar venta   · F1 Calculadora
+ *   F7 Cierre     · (hueco)        · Buscar por nombre
+ *   Salir (a lo ancho)
+ * Los botones llenan la columna (ya no el 75 % centrado de POS-68). */
+.pos-rejilla { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.pos-rejilla__hueco { display: block; }
+/* POS-70 · el grupo de abajo (Cierre de turno · hueco · Buscar / Salir) se pega
+ * al pie de la columna: margin-top:auto en una columna flex empuja hacia abajo. */
+.pos-rejilla--abajo { margin-top: auto; }
 .pos-fbtn {
   position: relative; border: 0; border-radius: 12px; color: #fff; cursor: pointer; font: inherit;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
@@ -879,10 +887,11 @@ kbd {
  * «Salir» el mismo alto que a los demás (por eso se veía tan grande). */
 .pos-fbtn.pos-fbtn--ancho { grid-column: 1 / -1; flex-direction: row; min-height: 58px; font-size: 1rem; }
 .pos-fbtn.pos-fbtn--ancho svg { width: 26px; height: 26px; }
-/* Pantallas anchas (1600 px o más): tres botones por fila (alto de POS-63) */
+/* Pantallas anchas (1600 px o más): botones algo más altos; la venta se queda
+ * con el ancho que sobra */
 @media (min-width: 1600px) {
-  .pos-rejilla { grid-template-columns: repeat(3, 1fr); }
-  .pos-fbtn { min-height: 110px; font-size: 1rem; }
+  .pos-caja { grid-template-columns: minmax(420px, 1fr) 480px 380px; }
+  .pos-fbtn { min-height: 105px; font-size: .98rem; }
 }
 /* «Actualizar productos»: la flecha gira mientras lee la base (clase de POS-60) */
 .pos-top__refrescar--girando svg { animation: pos-girar .9s linear infinite; }
@@ -965,7 +974,7 @@ kbd {
 
 /* Monitores medianos (1280 o menos): todo un poco más compacto */
 @media (max-width: 1280px) {
-  .pos-caja { grid-template-columns: minmax(400px, 560px) minmax(240px, 1fr) 320px; }
+  .pos-caja { grid-template-columns: minmax(380px, 1fr) 400px 320px; }   /* POS-69 */
   .pos-top { gap: 12px; padding: 7px 12px; }
   .pos-top__dato { font-size: .8rem; }
   .pos-top__marca-txt { display: none; }   /* queda el logo; todos los datos se ven */
@@ -989,7 +998,6 @@ kbd {
   .pos-venta { margin: 10px; border-bottom: 1px solid var(--pos-linea); }
   .pos-lineas { max-height: 38vh; }
   .pos-funciones, .pos-cobro { padding: 0 10px 10px; overflow: visible; }
-  .pos-funciones > * { width: 100%; }   /* POS-68 · en pantallas estrechas, todo el ancho */
-  .pos-rejilla { grid-template-columns: repeat(4, 1fr); }
+
   .pos-teclado { grid-auto-rows: 52px; }
 }
