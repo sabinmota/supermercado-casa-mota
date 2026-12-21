@@ -3206,6 +3206,7 @@
 
     // No perder una recepción a medias al cerrar la pestaña
     window.addEventListener('beforeunload', ev => {
+      if (window._cmSalidaForzada) return;   // sesión caducada: se sale sí o sí
       if (S.lineas.length) { ev.preventDefault(); ev.returnValue = ''; }
     });
 

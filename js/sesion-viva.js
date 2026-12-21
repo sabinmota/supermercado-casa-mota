@@ -26,6 +26,8 @@
   var _ultimaAct   = Date.now();       // última actividad (abrir la página cuenta)
   var _enCurso     = false;
   var _desactivado = false;            // falta el SQL 79: no se insiste
+  var _cerrando    = false;            // v2 · ya se está sacando al usuario
+  var VENCIDA_RE   = /SESION_(INVALIDA|CADUCADA)|CUENTA_DESACTIVADA/;
 
   function vale() {
     try { return (typeof _valeAdmin === 'function') ? _valeAdmin() : ''; } catch (e) { return ''; }
@@ -49,7 +51,11 @@
       var j = null;
       try { j = JSON.parse(txt); j = Array.isArray(j) ? j[0] : j; } catch (e) { j = null; }
       if (j && j.ok) { _ultimaRenov = Date.now(); }
-      else if (j && j.error) { console.warn('[sesión] no se renovó:', j.error); _ultimaRenov = Date.now(); }
+      else if (j && j.error) {
+        console.warn('[sesión] no se renovó:', j.error);
+        _ultimaRenov = Date.now();
+        if (VENCIDA_RE.test(String(j.error))) { sesionVencida(); }   // v2
+      }
     } catch (e) {
       /* sin red: se reintenta en la próxima revisión */
     } finally {
@@ -78,7 +84,59 @@
   /* Al abrir la página, se renueva en cuanto haya vale (el login lo crea) */
   setTimeout(revisar, 3000);
 
-  window.CasaMotaSesionViva = { renovar: renovar, _estado: function () {
+  /* ══════════════════════════════════════════════════════════════════════
+   * v2 (21-dic) · SI LA SESIÓN CADUCA, SE SALE SOLO (pedido del dueño)
+   *
+   * Se vigilan TODAS las llamadas a la base que llevan el vale de empleado
+   * (las del panel, las de la caja, las de los sondeos automáticos). En
+   * cuanto la base contesta SESION_CADUCADA / SESION_INVALIDA /
+   * CUENTA_DESACTIVADA, se cierra la sesión:
+   *   · Panel → se borra la sesión y va a login.html?motivo=caducada.
+   *   · Caja  → avisa con el evento «cm:sesion-vencida»; pos.js guarda la
+   *             factura abierta (se recupera al volver a entrar la misma
+   *             cajera) y vuelve a su pantalla de entrada.
+   * Así, en los registros de Supabase queda UN error, no cientos.
+   * La base sigue siendo la que decide: esto solo reacciona a su respuesta.
+   * ══════════════════════════════════════════════════════════════════════ */
+  function sesionVencida() {
+    if (_cerrando) { return; }
+    _cerrando = true;
+    window._cmSalidaForzada = true;   // los avisos «¿salir del sitio?» no deben frenar la salida
+    console.warn('[sesión] la sesión caducó: se cierra.');
+    var ev;
+    try { ev = new CustomEvent('cm:sesion-vencida', { cancelable: true }); } catch (e) { ev = null; }
+    /* La caja lo gestiona ella misma (pos.js llama a preventDefault). */
+    if (ev && !window.dispatchEvent(ev)) { return; }
+    try { if (typeof _borrarValeAdmin === 'function') { _borrarValeAdmin(); } } catch (e) { /* nada */ }
+    try { if (typeof clearSession === 'function') { clearSession(); } else { sessionStorage.removeItem('cm_session'); } } catch (e) { /* nada */ }
+    window.location.href = 'login.html?motivo=caducada';
+  }
+
+  if (typeof window.fetch === 'function' && !window.fetch._cmVigilado) {
+    var _fetchOrig = window.fetch.bind(window);
+    var vigilado = function (input, init) {
+      var p = _fetchOrig(input, init);
+      try {
+        var url  = typeof input === 'string' ? input : ((input && input.url) || '');
+        var body = (init && typeof init.body === 'string') ? init.body : '';
+        var v    = vale();
+        if (!_cerrando && v && url.indexOf('/rpc/') >= 0 && url.indexOf('admin_cerrar_sesion') < 0 &&
+            body.indexOf(v) >= 0) {
+          p.then(function (res) {
+            if (res.ok || _cerrando) { return; }
+            res.clone().text().then(function (t) {
+              if (VENCIDA_RE.test(t)) { sesionVencida(); }
+            }).catch(function () {});
+          }, function () { /* sin red: no es caducidad */ });
+        }
+      } catch (e) { /* nunca romper la llamada original */ }
+      return p;
+    };
+    vigilado._cmVigilado = true;
+    window.fetch = vigilado;
+  }
+
+  window.CasaMotaSesionViva = { renovar: renovar, vencida: sesionVencida, _estado: function () {
     return { ultimaRenov: _ultimaRenov, ultimaAct: _ultimaAct, desactivado: _desactivado };
   } };
 })();

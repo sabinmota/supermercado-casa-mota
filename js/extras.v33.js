@@ -1716,7 +1716,15 @@ async function _fetchBadge() {
     notificaciones = await _leerNotificacionesPanel();
     updateNavBadge();
     if (typeof renderDashboardKpis === 'function') renderDashboardKpis();
-  } catch(e) {}
+  } catch(e) {
+    // v321 · Sesión vencida → dejar de preguntar cada minuto (llenaba los
+    // registros de Supabase de SESION_CADUCADA con el panel olvidado abierto).
+    if (_esSesionVencida(e) && _notiTimer) { clearInterval(_notiTimer); _notiTimer = null; }
+  }
+}
+function _esSesionVencida(e) {
+  const m = String((e && (e.message || e)) || '');
+  return /SESION_(INVALIDA|CADUCADA)|CUENTA_DESACTIVADA|sesi[oó]n (caduc|no es v[aá]lida)|ya no est[aá] activa/i.test(m);
 }
 
 /* ── Cargar badge al arrancar y refrescar cada 60 s ─────────────── */

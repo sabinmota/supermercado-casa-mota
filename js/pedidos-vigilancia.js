@@ -343,6 +343,14 @@
       }
     } catch (e) {
       // Un fallo de red no debe romper el ciclo: se reintenta al siguiente tick.
+      // v10 · PERO si la sesión venció, reintentar no sirve: se para el sondeo
+      // (si no, el panel olvidado abierto manda SESION_CADUCADA cada 30 s).
+      const msg = String((e && (e.message || e)) || '');
+      if (/SESION_(INVALIDA|CADUCADA)|CUENTA_DESACTIVADA|sesi[oó]n (caduc|no es v[aá]lida)|ya no est[aá] activa/i.test(msg)) {
+        console.warn('[pedidos] sesión vencida: se deja de sondear hasta volver a entrar.');
+        _pvParar();
+        return;
+      }
       console.warn('[pedidos] sondeo falló:', e && e.message);
     } finally {
       _pvSondeando = false;

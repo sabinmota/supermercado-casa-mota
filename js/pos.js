@@ -1712,9 +1712,16 @@
     }
     if (!r || r.fallo) {
       _limite.fallo = r ? r.fallo : 'RED';
-      if (_limite.fallo === 'SESION' && !_avisoSesion) {
-        _avisoSesion = true;
-        avisar('Su sesión de caja caducó. Termine esta venta, salga y vuelva a entrar.', 'error');
+      if (_limite.fallo === 'SESION') {
+        // POS-71 · Con la sesión vencida no tiene sentido seguir preguntando
+        // cada minuto: solo llena los registros de Supabase de SESION_CADUCADA
+        // (una caja olvidada abierta toda la noche = ~700 errores). Se para
+        // aquí; al volver a entrar, cargarLimite() lo arranca de nuevo.
+        if (_tLimite) { clearInterval(_tLimite); _tLimite = null; }
+        if (!_avisoSesion) {
+          _avisoSesion = true;
+          avisar('Su sesión de caja caducó. Termine esta venta, salga y vuelva a entrar.', 'error');
+        }
       }
       pintarTopLimite(); return;
     }
@@ -1848,7 +1855,40 @@
     montarCantidad();
     montarVerificador();   // POS-44
     montarAtajos();
+    montarSesionVencida();   // POS-72 · si la sesión caduca, sale sola
     reanudarSesion();   // POS-40 · tras recargar, vuelve sola a la caja
+  }
+
+  /* ════════════════════════════════════════════════════════════════════════
+   * POS-72 · SESIÓN CADUCADA → SE SALE SOLA (pedido del dueño)
+   * js/sesion-viva.js v2 detecta la respuesta SESION_CADUCADA de la base y
+   * lanza «cm:sesion-vencida». Aquí: se guarda la factura abierta (vuelve
+   * al entrar la MISMA cajera, como tras un corte de luz), se borra la
+   * sesión y se vuelve a la pantalla de entrada con el motivo escrito.
+   * ════════════════════════════════════════════════════════════════════════ */
+  var MOTIVO_KEY = 'cm_pos_motivo_salida';
+
+  function montarSesionVencida() {
+    window.addEventListener('cm:sesion-vencida', function (ev) {
+      ev.preventDefault();   // la caja gestiona su propia salida (no va al login del panel)
+      if (_tLimite) { clearInterval(_tLimite); _tLimite = null; }
+      try { guardarFactura(); } catch (e) { /* nada */ }
+      try { if (typeof _borrarValeAdmin === 'function') { _borrarValeAdmin(); } } catch (e) { /* nada */ }
+      try { if (typeof clearSession === 'function') { clearSession(); } } catch (e) { /* nada */ }
+      try { sessionStorage.setItem(MOTIVO_KEY, _lineas.length ? 'factura' : 'caducada'); } catch (e) { /* nada */ }
+      window._cmSalidaForzada = true;
+      window.location.reload();
+    });
+    /* Al volver a la pantalla de entrada: decir por qué. */
+    var motivo = null;
+    try { motivo = sessionStorage.getItem(MOTIVO_KEY); sessionStorage.removeItem(MOTIVO_KEY); } catch (e) { motivo = null; }
+    var err = $('pos-login-error');
+    if (motivo && err) {
+      err.textContent = motivo === 'factura'
+        ? 'Su sesión caducó y se cerró sola. La factura que tenía abierta se guardó: vuelva a entrar con su usuario y aparecerá.'
+        : 'Su sesión caducó y se cerró sola. Vuelva a entrar.';
+      err.hidden = false;
+    }
   }
 
   /* ════════════════════════════════════════════════════════════════════════
@@ -2425,6 +2465,7 @@
     window.addEventListener('beforeunload', function (ev) {
       var caja = $('pos-caja');
       if (_abriendoCalc) { return; }   // POS-41 · abrir la calculadora no es salir
+      if (window._cmSalidaForzada) { return; }   // POS-72 · sesión caducada: la factura ya se guardó
       if (!caja || caja.hidden || !_lineas.length) { return; }
       ev.preventDefault();
       ev.returnValue = '';   // Chrome muestra su aviso «¿Salir del sitio?»
