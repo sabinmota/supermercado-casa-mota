@@ -10,7 +10,7 @@
   <script>
     /* ── Forzar versión correcta ── */
     (function(){
-      const VER = '555';
+      const VER = '557';
       const KEY = 'cm_admin_ver';
       const stored = sessionStorage.getItem(KEY);
       if (stored !== VER) {
@@ -1136,6 +1136,8 @@
               <button type="button" class="btn-primary" id="ctIaAnalizar"><i class="fas fa-wand-magic-sparkles"></i> Analizar con IA</button>
               <!-- 601 · IA de respaldo, siempre a mano (lee todas las páginas con Groq) -->
               <button type="button" class="btn-secondary" id="ctIaGroq" title="Lee todas las páginas con la IA de respaldo (Groq). Es menos precisa que DeepSeek."><i class="fas fa-life-ring"></i> Leer con Groq</button>
+              <!-- 607 · OpenRouter (Claude Opus u otro modelo), a mano; solo sale si está configurado en Cloudflare -->
+              <button type="button" class="btn-secondary" id="ctIaOpenRouter" hidden title="Lee todas las páginas con OpenRouter. Se cobra en su saldo de OpenRouter."><i class="fas fa-brain"></i> Leer con OpenRouter</button>
               <button type="button" class="btn-secondary" id="ctIaQuitarTodas"><i class="fas fa-xmark"></i> Quitar fotos</button>
               <small>Solo en esta pantalla para comparar. No se guardan.</small>
             </div>
@@ -4228,7 +4230,7 @@
   <!-- 523 · Mayoristas: lista, alta y pedido al por mayor (seguridad/99-100) -->
   <script src="js/mayoristas-panel.js?v=1"></script>
   <!-- 553 · Contabilidad: proveedores, cuentas por pagar, recepción (seguridad/111) -->
-  <script src="js/conta.js?v=40"></script>
+  <script src="js/conta.js?v=42"></script>
   <!-- Vigilancia de pedidos: auto-refresco cada 30 s + aviso sonoro -->
   <script src="js/pedidos-vigilancia.js?v=10"></script>
   <!-- Módulos extras: Reportes, Cupones, Notificaciones, PDF -->

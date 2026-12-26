@@ -27,7 +27,14 @@
  *     página («texto»), no la foto: más rápido y sin errores al leer cifras.
  *     Con texto, Groq usa un modelo de TEXTO (lo que mejor hace); con foto,
  *     su modelo de visión.
- *   Petición: { imagen | texto, pagina, de, lector: 'deepseek' | 'groq' }.
+ *   Petición: { imagen | texto, pagina, de, lector: 'deepseek' | 'groq' | 'openrouter' }.
+ *
+ * 607 · OPENROUTER como tercer lector, SOLO A MANO (pedido del dueño 26-dic;
+ *   sustituye al Claude directo de 606). Botón «Leer con <modelo>» en
+ *   Recepción; nunca entra solo. OpenRouter habla el MISMO formato que
+ *   DeepSeek/Groq (chat/completions), así que solo cambian la dirección, la
+ *   clave y el modelo. Con una sola clave se elige cualquier modelo (Claude
+ *   Opus, GPT, Gemini…) en OPENROUTER_MODEL. Se cobra en su saldo de OpenRouter.
  *
  * CONFIGURACIÓN · Cloudflare Pages → Settings → Variables and Secrets:
  *   · DEEPSEEK_API_KEY  (secreto, OBLIGATORIA para el lector principal)
@@ -37,6 +44,10 @@
  *     Los dos tienen que estar marcados en console.groq.com › Allowed Models.
  *   · DEEPSEEK_MODEL    nombre exacto del modelo (si falta: «deepseek-chat»)
  *   · DEEPSEEK_BASE_URL opcional (por defecto https://api.deepseek.com)
+ *   · OPENROUTER_API_KEY (secreto) → activa el botón de OpenRouter (607)
+ *   · OPENROUTER_MODEL   nombre EXACTO del modelo tal como sale en
+ *     openrouter.ai/models (p. ej. «proveedor/modelo»; sin valor por defecto:
+ *     no se adivina). Para fotos tiene que ser un modelo que lea imágenes.
  *   🔴 La clave NUNCA va en un archivo del repositorio (.env): se publicaría.
  *
  * RESPUESTA ILEGIBLE (captura del dueño 30-nov, Casa Hnos. Jerez: «DeepSeek no
@@ -76,12 +87,23 @@ const ESPERA_FALLO_S   = 10;     // DeepSeek con error 5xx → el panel reintent
 const GROQ_URL        = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_MAX_TOKENS = 8192;
 const MAX_TEXTO_CHARS = 60_000;   // texto de UNA página de PDF (una factura larga ronda 5-15 mil)
+
+/* 607 · OpenRouter: lector manual (mismo formato chat/completions) */
+const OPENROUTER_URL        = 'https://openrouter.ai/api/v1/chat/completions';
+const OPENROUTER_MAX_TOKENS = 8192;
 function modeloDe(v, def) {
   const m = String(v || '').trim();
   return /^[A-Za-z0-9._:\/-]{2,80}$/.test(m) ? m : def;
 }
 /* Qué IA lee y con qué modelo. conImagen = la página va como foto. */
 function lectorCfg(env, lector, conImagen) {
+  if (lector === 'openrouter') {   // 607
+    return { id: 'openrouter', nombre: 'OpenRouter', url: OPENROUTER_URL, clave: env.OPENROUTER_API_KEY,
+      modelo: modeloDe(env.OPENROUTER_MODEL, ''), extra: {}, maxTokens: OPENROUTER_MAX_TOKENS,
+      variableClave: 'OPENROUTER_API_KEY', variableModelo: 'OPENROUTER_MODEL',
+      // Cabeceras opcionales de OpenRouter: identifican la app en su panel de uso
+      cabeceras: { 'HTTP-Referer': 'https://supermercadocasamota.com', 'X-Title': 'Casa Mota - Lector de facturas' } };
+  }
   if (lector === 'groq') {
     const modelo = conImagen
       ? modeloDe(env.GROQ_VISION_MODEL, 'qwen/qwen3.8-27b')
@@ -648,6 +670,7 @@ TEXTO DEL ARCHIVO:
 /* 588/598 · Una llamada al lector (DeepSeek o Groq). entrada = { imagen } o { texto }.
  * modoJson = pedir la respuesta en modo JSON. */
 async function llamarIA(cfg, entrada, aviso, modoJson, tiempoMs) {
+  const plazo = AbortSignal.timeout(Math.max(5_000, Math.min(DEEPSEEK_TIMEOUT_MS, tiempoMs || DEEPSEEK_TIMEOUT_MS)));
   const content = entrada.texto
     ? PROMPT + aviso + (entrada.archivo ? AVISO_ARCHIVO : AVISO_TEXTO) + entrada.texto
     : [
@@ -664,9 +687,9 @@ async function llamarIA(cfg, entrada, aviso, modoJson, tiempoMs) {
   if (modoJson) cuerpo.response_format = { type: 'json_object' };
   return fetch(cfg.url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.clave}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.clave}`, ...(cfg.cabeceras || {}) },
     body: JSON.stringify(cuerpo),
-    signal: AbortSignal.timeout(Math.max(5_000, Math.min(DEEPSEEK_TIMEOUT_MS, tiempoMs || DEEPSEEK_TIMEOUT_MS))),
+    signal: plazo,
   });
 }
 
@@ -685,7 +708,11 @@ export function onRequestGet(context) {
   const env = context.env || {};
   const hay = Boolean(env.DEEPSEEK_API_KEY);
   const hayGroq = Boolean(env.GROQ_API_KEY);
+  const orCfg = lectorCfg(env, 'openrouter', true);   // 607
+  const hayOr = Boolean(orCfg.clave && orCfg.modelo);
   return json({
+    openrouter: hayOr,
+    modelo_openrouter: hayOr ? orCfg.modelo : '',
     ok: true,
     servicio: 'lector-facturas-casamota',
     lector: 'DeepSeek',
@@ -714,7 +741,7 @@ export async function onRequestPost(context) {
 async function atender(context) {
   const { request, env } = context;
 
-  if (!env || (!env.DEEPSEEK_API_KEY && !env.GROQ_API_KEY)) {
+  if (!env || (!env.DEEPSEEK_API_KEY && !env.GROQ_API_KEY && !env.OPENROUTER_API_KEY)) {
     return json({ ok: false, error: 'Falta DEEPSEEK_API_KEY en Cloudflare (Settings → Variables and Secrets).' }, 500);
   }
 
@@ -753,7 +780,7 @@ async function atender(context) {
 
   /* 598 · Qué IA lee (DeepSeek, o Groq solo cuando el empleado lo pide) y qué
    * se lee: el TEXTO de la página del PDF si llega, si no la foto. */
-  const lector = body.lector === 'groq' ? 'groq' : 'deepseek';
+  const lector = body.lector === 'groq' || body.lector === 'openrouter' ? body.lector : 'deepseek';
   let entrada;
   const textoPag = typeof body.texto === 'string' ? limpiarTextoPagina(body.texto) : '';
   const esArchivo = body.fuente === 'archivo';   // 605 · .md / .txt subido por el empleado
@@ -771,6 +798,11 @@ async function atender(context) {
     entrada = { imagen };
   }
   const cfg = lectorCfg(env, lector, !entrada.texto);
+  if (lector === 'openrouter' && (!cfg.clave || !cfg.modelo)) {   // 607
+    return json({ ok: false, sin_respaldo: true, error: !cfg.clave
+      ? 'OpenRouter no está configurado: falta OPENROUTER_API_KEY en Cloudflare (Settings → Variables and Secrets).'
+      : 'OpenRouter no está configurado: falta OPENROUTER_MODEL en Cloudflare con el nombre exacto del modelo (el que sale en openrouter.ai/models).' }, 500);
+  }
   if (!cfg.clave) {
     return json(lector === 'groq'
       ? { ok: false, sin_respaldo: true, error: 'La IA de respaldo no está configurada: falta GROQ_API_KEY en Cloudflare (Settings → Variables and Secrets).' }
@@ -811,11 +843,13 @@ async function atender(context) {
  * Ocupado (429/503) o fallo suyo (5xx) → status 429 + espera: el panel reintenta solo.
  * Todo dentro de PRESUPUESTO_MS (595: Cloudflare corta hacia los 100 s). */
 async function probarIA(cfg, entrada, aviso) {
-  const N = cfg.nombre, modelo = cfg.modelo, groq = cfg.id === 'groq';
+  const N = cfg.nombre, modelo = cfg.modelo, groq = cfg.id === 'groq', or = cfg.id === 'openrouter';
   const fin = Date.now() + PRESUPUESTO_MS;
   let motivo = '';
   let sinExtra = false;
-  const modos = [true, false];
+  // 607 · OpenRouter: UN intento sin modo JSON (no todos sus modelos lo admiten
+  // y cada llamada se cobra; las instrucciones ya piden «SOLO un objeto JSON»)
+  const modos = or ? [false] : [true, false];
   for (let k = 0; k < modos.length; k++) {
     const modoJson = modos[k];
     const queda = fin - Date.now();
@@ -836,6 +870,10 @@ async function probarIA(cfg, entrada, aviso) {
       let msg = '';
       try { msg = (JSON.parse(t).error || {}).message || ''; } catch { msg = t.slice(0, 160); }
       msg = String(msg).slice(0, 200);
+      // 607 · OpenRouter sin saldo (402) o la petición pide más de lo que queda
+      if (or && (res.status === 402 || /insufficient credits|more credits|can only afford/i.test(msg))) {
+        return { ok: false, status: 502, error: 'La cuenta de OpenRouter no tiene saldo suficiente: recárgala en openrouter.ai › Credits y vuelve a intentarlo.' };
+      }
       // 598 · el modelo no admite el ajuste de «pensar» (reasoning_*) → se repite sin él
       if (!sinExtra && res.status === 400 && Object.keys(cfg.extra || {}).length && /reasoning/i.test(msg)) {
         sinExtra = true; k--;
@@ -852,7 +890,10 @@ async function probarIA(cfg, entrada, aviso) {
         return { ok: false, status: 429, diario: true,
           error: 'Groq llegó a su límite de hoy (cuenta gratuita). Prueba mañana o mete las líneas a mano.' };
       }
-      if (res.status === 429 || res.status === 503) {
+      if (or && res.status === 403) {
+        return { ok: false, status: 502, error: `OpenRouter rechazó la petición con el modelo «${modelo}»${msg ? ' (' + msg.slice(0, 120) + ')' : ''}: revisa el modelo en OPENROUTER_MODEL o los permisos de la clave.` };
+      }
+      if (res.status === 429 || res.status === 503 || res.status === 529) {
         const ra = Number(res.headers.get('retry-after'));
         const seg = ra > 0 && ra <= 120 ? Math.ceil(ra) : DEEPSEEK_ESPERA_S;
         return { ok: false, status: 429, espera: seg, error: `${N} está ocupado. Se vuelve a intentar en ${seg} s.` };
@@ -879,6 +920,12 @@ async function probarIA(cfg, entrada, aviso) {
     }
     let datos;
     try { datos = await res.json(); } catch { motivo = 'respuesta no válida'; continue; }
+    // 607 · OpenRouter puede contestar 200 con { error } (el proveedor del modelo falló)
+    if (or && datos && datos.error && !Array.isArray(datos.choices)) {
+      const m2 = String((datos.error && datos.error.message) || '').slice(0, 160);
+      return { ok: false, status: 429, espera: ESPERA_FALLO_S,
+        error: `OpenRouter: el modelo «${modelo}» falló${m2 ? ' (' + m2 + ')' : ''}. Se vuelve a intentar en ${ESPERA_FALLO_S} s.` };
+    }
     const ch = (datos && Array.isArray(datos.choices) && datos.choices[0]) || {};
     const contenido = ch.message && typeof ch.message.content === 'string' ? ch.message.content : '';
     const r = sacarJson(contenido);
@@ -887,7 +934,7 @@ async function probarIA(cfg, entrada, aviso) {
       : (ch.finish_reason === 'length' ? 'la respuesta se cortó antes de la primera línea' : 'texto sin las líneas');
   }
   return { ok: false, status: 502,
-    error: `${N} no devolvió las líneas en un formato legible (${motivo}; 2 intentos). Prueba otra vez${entrada.texto ? '' : ' o con una foto más clara y recta'}; si sigue, mete las líneas a mano.` };
+    error: `${N} no devolvió las líneas en un formato legible (${motivo}; ${modos.length === 1 ? '1 intento' : '2 intentos'}). Prueba otra vez${entrada.texto ? '' : ' o con una foto más clara y recta'}; si sigue, mete las líneas a mano.` };
 }
 
 /* 553d · Aquí había `export const _pruebas`, que solo servía para las pruebas.

@@ -2345,6 +2345,17 @@
       g.disabled = S.iaLeyendo || bloq || !n;
       g.hidden = S.iaLeyendo;
     }
+    // 607 · «Leer con OpenRouter»: solo si está configurado en Cloudflare
+    const o = $('ctIaOpenRouter');
+    if (o) {
+      const activo = !!(_saludLector && _saludLector.openrouter === true);
+      o.disabled = S.iaLeyendo || bloq || !n;
+      o.hidden = S.iaLeyendo || !activo;
+      if (activo && _saludLector.modelo_openrouter) {
+        o.title = `Lee todas las páginas con OpenRouter · modelo ${_saludLector.modelo_openrouter}. Se cobra en su saldo de OpenRouter.`;
+      }
+      if (n && !_saludLector) hayOpenRouter().then(() => pintarPaginas());
+    }
     const q = $('ctIaQuitarTodas');
     if (q) {
       q.disabled = bloq;
@@ -2583,8 +2594,9 @@
    * PDF se manda el texto; si el lector no lo acepta, se manda la foto.
    * Los errores llevan «respaldo»: true si tiene sentido ofrecer la otra IA. */
   async function leerPagina(p, pagina, de, lector) {
-    const L = lector === 'groq' ? 'groq' : 'deepseek';
-    const N = L === 'groq' ? 'Groq (IA de respaldo)' : 'DeepSeek';
+    const L = lectorValido(lector);
+    const N = L === 'groq' ? 'Groq (IA de respaldo)'
+      : (L === 'openrouter' ? `OpenRouter${_saludLector && _saludLector.modelo_openrouter ? ' (' + _saludLector.modelo_openrouter + ')' : ''}` : 'DeepSeek');
     const txt = de > 1 ? ` (página ${pagina} de ${de})` : '';
     const fallo = (msg, respaldo) => Object.assign(new Error(msg), { respaldo: !!respaldo && L === 'deepseek' });
     let conTexto = !!(p.texto && (p.soloTexto || !p.sinTexto));
@@ -2614,7 +2626,7 @@
         const fa = j.factura || {};
         fa._modelo = String(j.modelo || '').slice(0, 80);
         fa._avisoModelo = String(j.aviso_modelo || '').slice(0, 300);
-        fa._lector = j.lector === 'groq' || L === 'groq' ? 'groq' : 'deepseek';   // 598
+        fa._lector = lectorValido(j.lector || L);   // 598 · 606
         return fa;
       }
       // 605 · un archivo .md/.txt no tiene foto de reserva: se dice el motivo
@@ -2644,15 +2656,29 @@
     }
   }
 
-  /* 598 · ¿Hay IA de respaldo configurada? (GET /api/factura-ia, una vez) */
-  let _saludLector = null;
+  /* 607 · Lectores: 'deepseek' (por defecto), 'groq' y 'openrouter' (los dos a mano). */
+  const lectorValido = l => (l === 'groq' || l === 'openrouter') ? l : 'deepseek';
+
+  /* 598 · ¿Qué IAs hay configuradas? (GET /api/factura-ia, una vez) */
+  let _saludLector = null, _saludPromesa = null;
+  function saludLector() {
+    if (_saludLector) return Promise.resolve(_saludLector);
+    if (!_saludPromesa) {
+      _saludPromesa = fetch('/api/factura-ia', { headers: { 'X-CM-Vale': vale() } })
+        .then(r => r.json())
+        .then(j => { _saludLector = j || {}; return _saludLector; })
+        .catch(() => { _saludLector = {}; return _saludLector; });   // sin respuesta: no se insiste (evita bucle al pintar)
+    }
+    return _saludPromesa;
+  }
   async function hayRespaldo() {
-    if (_saludLector) return _saludLector.respaldo !== false;
-    try {
-      const r = await fetch('/api/factura-ia', { headers: { 'X-CM-Vale': vale() } });
-      _saludLector = await r.json();
-      return _saludLector.respaldo !== false;   // sin el dato (lector viejo) → se ofrece igual
-    } catch (e) { return true; }
+    const s = await saludLector();
+    return s.respaldo !== false;   // sin el dato (lector viejo) → se ofrece igual
+  }
+  /* 607 · «Leer con OpenRouter» solo se enseña si en Cloudflare están OPENROUTER_API_KEY y OPENROUTER_MODEL. */
+  async function hayOpenRouter() {
+    const s = await saludLector();
+    return s.openrouter === true;
   }
 
   /* Junta las páginas: líneas en orden; número, fecha y e-NCF de la primera
@@ -2713,7 +2739,7 @@
    * páginas ya leídas se conservan: solo se leen las que faltan. */
   async function analizarPaginas(lector, desdeCero) {
     if (S.iaLeyendo || !S.paginas.length || soloEmparejar()) return;
-    const L = lector === 'groq' ? 'groq' : 'deepseek';
+    const L = lectorValido(lector);
     // 601 · «Leer con Groq» (botón fijo o aviso de lectura con avisos): TODAS las páginas otra vez
     if (desdeCero) S.paginas.forEach(p => { p.res = null; });
     /* 568 · Ya no hace falta elegir antes el proveedor: lo detecta la IA
@@ -3186,6 +3212,11 @@
     });
     // 598 · «Probar con la otra IA» en el aviso (DeepSeek falló: solo las páginas que faltan)
     // 601 · data-ia-respaldo="todo" (lectura con avisos): todas las páginas otra vez
+    // 607 · «Leer con OpenRouter» (se cobra en su saldo de OpenRouter): TODAS las páginas otra vez
+    $('ctIaOpenRouter')?.addEventListener('click', () => {
+      if (S.paginas.some(p => p.res) && !confirm('¿Leer otra vez TODAS las páginas con OpenRouter?\n\nCada lectura se cobra en su saldo de OpenRouter.')) return;
+      analizarPaginas('openrouter', true);
+    });
     $('ctIaEstado')?.addEventListener('click', ev => {
       const b = ev.target.closest('[data-ia-respaldo]');
       if (b) analizarPaginas('groq', b.getAttribute('data-ia-respaldo') === 'todo');
