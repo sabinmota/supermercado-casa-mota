@@ -631,11 +631,25 @@ const AVISO_TEXTO = `
 TEXTO DE LA PÁGINA:
 `;
 
+/* 605 · Cuando la factura llega como ARCHIVO DE TEXTO (.md / .txt) que subió
+ * el empleado (pedido del dueño 26-dic: más rápido y barato que una foto). */
+const AVISO_ARCHIVO = `
+
+🔴 ESTA VEZ NO HAY FOTO: recibes la factura ya pasada a un ARCHIVO DE TEXTO (Markdown o texto plano).
+- Las tablas usan el formato Markdown: cada renglón va entre « | » y las columnas van separadas por « | ». La primera fila de cada tabla es la cabecera (nombres de las columnas); la fila «|---|---|» es solo la raya de separación: ignórala.
+- Puede haber varias tablas (emisor, cliente, renglones, totales). Las LÍNEAS de la factura son SOLO las filas de la tabla de productos/renglones. Los totales (subtotal o importe bruto, descuentos, ITBIS, total o importe neto) salen de la tabla de totales del pie.
+- Los asteriscos (**negrita**), las comillas invertidas y los títulos con # son solo formato: ignóralos. Una celda con «—» o vacía significa sin valor (null o 0).
+- Si el archivo trae NOTAS o explicaciones, úsalas solo para entender las columnas (por ejemplo cuántas unidades trae cada caja o qué columna ya lleva el ITBIS). Las cifras se copian TAL CUAL de las tablas.
+- Todas las reglas de arriba valen igual: donde dicen «foto», entiende «este archivo».
+
+TEXTO DEL ARCHIVO:
+`;
+
 /* 588/598 · Una llamada al lector (DeepSeek o Groq). entrada = { imagen } o { texto }.
  * modoJson = pedir la respuesta en modo JSON. */
 async function llamarIA(cfg, entrada, aviso, modoJson, tiempoMs) {
   const content = entrada.texto
-    ? PROMPT + aviso + AVISO_TEXTO + entrada.texto
+    ? PROMPT + aviso + (entrada.archivo ? AVISO_ARCHIVO : AVISO_TEXTO) + entrada.texto
     : [
         { type: 'text', text: PROMPT + aviso },
         { type: 'image_url', image_url: { url: entrada.imagen } },
@@ -742,10 +756,12 @@ async function atender(context) {
   const lector = body.lector === 'groq' ? 'groq' : 'deepseek';
   let entrada;
   const textoPag = typeof body.texto === 'string' ? limpiarTextoPagina(body.texto) : '';
+  const esArchivo = body.fuente === 'archivo';   // 605 · .md / .txt subido por el empleado
   if (textoPag) {
-    if (textoPag.length > MAX_TEXTO_CHARS) return json({ ok: false, error: 'El texto de esta página del PDF es demasiado largo.', usar_foto: true }, 413);
-    if (textoPag.length < 20) return json({ ok: false, error: 'El texto de esta página del PDF está vacío.', usar_foto: true }, 400);
-    entrada = { texto: textoPag };
+    const que = esArchivo ? 'El archivo de texto' : 'El texto de esta página del PDF';
+    if (textoPag.length > MAX_TEXTO_CHARS) return json({ ok: false, error: `${que} es demasiado largo (máximo ${MAX_TEXTO_CHARS} letras): divídelo en dos.`, usar_foto: true }, 413);
+    if (textoPag.length < 20) return json({ ok: false, error: `${que} está vacío.`, usar_foto: true }, 400);
+    entrada = { texto: textoPag, archivo: esArchivo };
   } else {
     const imagen = typeof body.imagen === 'string' ? body.imagen : '';
     if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(imagen)) {
@@ -782,8 +798,8 @@ async function atender(context) {
     ? `La respuesta de ${cfg.nombre} se cortó: se aprovecharon ${factura.lineas.length} líneas completas y pueden faltar las últimas. Compáralas con la factura${entrada.texto ? '' : ' (si faltan, sube la factura en dos fotos)'}.`
     : '';
   return json({
-    ok: true, lector: cfg.id, fuente: entrada.texto ? 'texto' : 'foto',
-    modelo: `${cfg.nombre} · ${cfg.modelo}${entrada.texto ? ' · texto del PDF' : ''}`,
+    ok: true, lector: cfg.id, fuente: entrada.archivo ? 'archivo' : (entrada.texto ? 'texto' : 'foto'),
+    modelo: `${cfg.nombre} · ${cfg.modelo}${entrada.archivo ? ' · archivo de texto' : (entrada.texto ? ' · texto del PDF' : '')}`,
     aviso_modelo: avisoModelo, factura,
   });
 }

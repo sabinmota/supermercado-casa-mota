@@ -2328,7 +2328,7 @@
     box.hidden = !n;
     $('ctIaMiniaturas').innerHTML = S.paginas.map((p, i) => `
       <figure class="ct-ia__pag${p.res ? ' ct-ia__pag--leida' : ''}">
-        <img src="${p.src}" alt="Página ${i + 1} de la factura (solo en esta pantalla, no se guarda)" title="Pulsa para ampliar o reducir" />
+        <img src="${p.src}" alt="Página ${i + 1} de la factura (solo en esta pantalla, no se guarda)" title="${p.soloTexto ? esc('Archivo de texto: ' + (p.nombre || '')) : 'Pulsa para ampliar o reducir'}" />
         <figcaption>Pág. ${i + 1}${p.res ? ' <i class="fas fa-circle-check" title="Ya leída"></i>' : ''}</figcaption>
         ${S.iaLeyendo || bloq ? '' : `<button type="button" class="ct-ia__quitar" data-ia-quitar="${i}" title="Quitar esta página" aria-label="Quitar la página ${i + 1}"><i class="fas fa-xmark"></i></button>`}
       </figure>`).join('');
@@ -2363,7 +2363,9 @@
       const sitio = MAX_PAGINAS - S.paginas.length;
       if (sitio <= 0) { mal = `Solo caben ${MAX_PAGINAS} páginas por factura: el resto no se añadió.`; break; }
       try {
-        if (esPdf(f)) {   // 580 · cada página del PDF entra como una página más
+        if (esTextoPlano(f)) {   // 605 · archivo .md / .txt: se manda el TEXTO tal cual
+          S.paginas.push(await archivoTextoAPagina(f));
+        } else if (esPdf(f)) {   // 580 · cada página del PDF entra como una página más
           iaEstado('<i class="fas fa-spinner fa-spin"></i> Convirtiendo el PDF en páginas…', 'info');
           const r = await pdfAPaginas(f, sitio);
           r.paginas.forEach(p => S.paginas.push({ src: p.src, texto: p.texto || '', res: null }));
@@ -2403,7 +2405,7 @@
   /* Reduce la foto en el navegador (lado mayor 1.800 px, JPEG) para que
    * viaje rápido y quepa en el límite del lector (4 MB en base64). */
   async function prepararFoto(file) {
-    if (!file || !/^image\//.test(file.type || 'image/')) throw new Error('El archivo no es una foto ni un PDF.');
+    if (!file || !/^image\//.test(file.type || 'image/')) throw new Error('El archivo no es una foto, un PDF ni un archivo de texto (.md / .txt).');
     const url = URL.createObjectURL(file);
     try {
       const img = await new Promise((ok, mal) => {
@@ -2462,6 +2464,39 @@
     return _pdfjs;
   }
   const esPdf = f => !!f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
+
+  /* 605 · FACTURA EN ARCHIVO DE TEXTO (.md / .txt) · pedido del dueño 26-dic.
+   * El archivo ya trae la factura escrita (tablas Markdown con « | »): se
+   * manda el TEXTO a la IA, sin foto. Es lo más rápido y barato de leer.
+   * Igual que las fotos y los PDF: solo vive en esta pantalla, no se guarda.
+   * La IA recibe el aviso «archivo de texto» (functions/api/factura-ia.js). */
+  const MAX_TEXTO_ARCHIVO = 60000;   // mismo tope que el lector (MAX_TEXTO_CHARS)
+  const esTextoPlano = f => !!f && (/\.(md|markdown|txt)$/i.test(f.name || '') ||
+    /^text\/(markdown|x-markdown|plain)$/i.test(f.type || ''));
+  async function archivoTextoAPagina(f) {
+    const nombre = String(f.name || 'factura.md');
+    if (f.size > 300 * 1024) throw new Error(`«${nombre}» es demasiado grande para un archivo de texto (máximo 300 KB).`);
+    const t = String(await f.text()).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+    if (t.length < 20) throw new Error(`«${nombre}» está vacío.`);
+    if (!/\d/.test(t)) throw new Error(`«${nombre}» no tiene ninguna cifra: no parece una factura.`);
+    if (t.length > MAX_TEXTO_ARCHIVO) {
+      throw new Error(`«${nombre}» tiene ${t.length.toLocaleString('es-DO')} letras y el lector admite ${MAX_TEXTO_ARCHIVO.toLocaleString('es-DO')} por archivo: divídelo en dos archivos (súbelos juntos, como dos páginas).`);
+    }
+    return { src: miniaturaTexto(nombre), texto: t, soloTexto: true, nombre, res: null };
+  }
+  /* Miniatura dibujada (SVG): una hoja con la extensión y el nombre del archivo. */
+  function miniaturaTexto(nombre) {
+    const ext = ((/\.([a-z0-9]+)$/i.exec(nombre) || [])[1] || 'TXT').toUpperCase().slice(0, 4);
+    const corto = nombre.length > 18 ? nombre.slice(0, 16) + '…' : nombre;
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='132' height='168' viewBox='0 0 132 168'>` +
+      `<rect width='132' height='168' rx='10' fill='#ffffff'/>` +
+      `<path d='M24 14h58l26 26v114H24z' fill='#f4f0f6' stroke='#7b5a8a' stroke-width='3'/>` +
+      `<path d='M82 14v26h26' fill='none' stroke='#7b5a8a' stroke-width='3'/>` +
+      `<path d='M38 58h56M38 70h56M38 82h40' stroke='#c9b8d1' stroke-width='4' stroke-linecap='round'/>` +
+      `<text x='66' y='122' font-family='Arial,sans-serif' font-size='26' font-weight='700' fill='#60476c' text-anchor='middle'>${esc(ext)}</text>` +
+      `<text x='66' y='162' font-family='Arial,sans-serif' font-size='11' fill='#60476c' text-anchor='middle'>${esc(corto)}</text></svg>`;
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  }
 
   /* 598 · TEXTO de una página de PDF, renglón por renglón (de arriba abajo) y,
    * dentro del renglón, las columnas de izquierda a derecha separadas por « | ».
@@ -2552,16 +2587,18 @@
     const N = L === 'groq' ? 'Groq (IA de respaldo)' : 'DeepSeek';
     const txt = de > 1 ? ` (página ${pagina} de ${de})` : '';
     const fallo = (msg, respaldo) => Object.assign(new Error(msg), { respaldo: !!respaldo && L === 'deepseek' });
-    let conTexto = !!(p.texto && !p.sinTexto);
+    let conTexto = !!(p.texto && (p.soloTexto || !p.sinTexto));
     for (let intento = 0; ; intento++) {
       if (S.iaCancelar) throw new Error('CANCELADO');
-      iaEstado(`<i class="fas fa-spinner fa-spin"></i> ${N} está leyendo ${conTexto ? 'el texto del PDF' : 'la factura'}${txt}… (puede tardar hasta un minuto)`, 'info');
+      const queLee = p.soloTexto ? `el archivo «${esc(p.nombre || 'de texto')}»` : (conTexto ? 'el texto del PDF' : 'la factura');
+      iaEstado(`<i class="fas fa-spinner fa-spin"></i> ${N} está leyendo ${queLee}${txt}… (puede tardar hasta un minuto)`, 'info');
       let res, j = null;
       try {
         res = await fetch('/api/factura-ia', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CM-Vale': vale() },
-          body: JSON.stringify(Object.assign(conTexto ? { texto: p.texto } : { imagen: p.src }, { pagina, de, lector: L })),
+          body: JSON.stringify(Object.assign(conTexto ? { texto: p.texto } : { imagen: p.src },
+            p.soloTexto ? { fuente: 'archivo' } : {}, { pagina, de, lector: L })),
         });
       } catch (e) {
         if (intento < 1) { await esperarIa(5, `No se pudo contactar con el lector${txt}.`); continue; }
@@ -2580,6 +2617,8 @@
         fa._lector = j.lector === 'groq' || L === 'groq' ? 'groq' : 'deepseek';   // 598
         return fa;
       }
+      // 605 · un archivo .md/.txt no tiene foto de reserva: se dice el motivo
+      if (p.soloTexto && j && j.usar_foto) throw fallo(`«${p.nombre || 'El archivo'}»: ${j.error || 'el lector no aceptó el texto.'}`, false);
       // 598 · el texto de esta página no sirve (vacío o enorme): se manda la foto
       if (conTexto && j && j.usar_foto) { conTexto = false; p.sinTexto = true; intento--; continue; }
       if (j && j.sin_respaldo) throw fallo(j.error, false);
