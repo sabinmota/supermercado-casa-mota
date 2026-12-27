@@ -44,6 +44,13 @@
  *     Los dos tienen que estar marcados en console.groq.com › Allowed Models.
  *   · DEEPSEEK_MODEL    nombre exacto del modelo (si falta: «deepseek-chat»)
  *   · DEEPSEEK_BASE_URL opcional (por defecto https://api.deepseek.com)
+ *   609 · DEEPSEEK A TRAVÉS DE OPENROUTER (pedido del dueño 26-dic):
+ *   · Si existe OPENROUTER_API_KEY, el lector PRINCIPAL («Analizar con IA»)
+ *     llama a DeepSeek por OpenRouter en vez de por api.deepseek.com.
+ *   · DEEPSEEK_OPENROUTER_MODEL opcional (por defecto
+ *     «deepseek/deepseek-v4.1-flash-1214», el que pidió el dueño).
+ *   · DEEPSEEK_VIA = «directo» → vuelve a usar api.deepseek.com con
+ *     DEEPSEEK_API_KEY (por si OpenRouter falla o se acaba su saldo).
  *   · OPENROUTER_API_KEY (secreto) → activa el botón de OpenRouter (607)
  *   · OPENROUTER_MODEL   nombre EXACTO del modelo tal como sale en
  *     openrouter.ai/models (p. ej. «proveedor/modelo»; sin valor por defecto:
@@ -91,6 +98,12 @@ const MAX_TEXTO_CHARS = 60_000;   // texto de UNA página de PDF (una factura la
 /* 607 · OpenRouter: lector manual (mismo formato chat/completions) */
 const OPENROUTER_URL        = 'https://openrouter.ai/api/v1/chat/completions';
 const OPENROUTER_MAX_TOKENS = 8192;
+const OPENROUTER_CABECERAS  = { 'HTTP-Referer': 'https://supermercadocasamota.com', 'X-Title': 'Casa Mota - Lector de facturas' };
+/* 609 · DeepSeek por OpenRouter: modelo por defecto (pedido del dueño) */
+const DEEPSEEK_OR_MODELO    = 'deepseek/deepseek-v4.1-flash-1214';
+function deepseekPorOpenRouter(env) {
+  return Boolean(env.OPENROUTER_API_KEY) && String(env.DEEPSEEK_VIA || '').trim().toLowerCase() !== 'directo';
+}
 function modeloDe(v, def) {
   const m = String(v || '').trim();
   return /^[A-Za-z0-9._:\/-]{2,80}$/.test(m) ? m : def;
@@ -102,7 +115,7 @@ function lectorCfg(env, lector, conImagen) {
       modelo: modeloDe(env.OPENROUTER_MODEL, ''), extra: {}, maxTokens: OPENROUTER_MAX_TOKENS,
       variableClave: 'OPENROUTER_API_KEY', variableModelo: 'OPENROUTER_MODEL',
       // Cabeceras opcionales de OpenRouter: identifican la app en su panel de uso
-      cabeceras: { 'HTTP-Referer': 'https://supermercadocasamota.com', 'X-Title': 'Casa Mota - Lector de facturas' } };
+      cabeceras: OPENROUTER_CABECERAS };
   }
   if (lector === 'groq') {
     const modelo = conImagen
@@ -114,6 +127,13 @@ function lectorCfg(env, lector, conImagen) {
     return { id: 'groq', nombre: 'Groq', url: GROQ_URL, clave: env.GROQ_API_KEY, modelo, extra,
       maxTokens: GROQ_MAX_TOKENS, variableClave: 'GROQ_API_KEY',
       variableModelo: conImagen ? 'GROQ_VISION_MODEL' : 'GROQ_TEXT_MODEL' };
+  }
+  /* 609 · Lector principal: DeepSeek por OpenRouter (si hay clave de OpenRouter) */
+  if (deepseekPorOpenRouter(env)) {
+    return { id: 'deepseek', nombre: 'DeepSeek', viaOpenRouter: true, url: OPENROUTER_URL,
+      clave: env.OPENROUTER_API_KEY, modelo: modeloDe(env.DEEPSEEK_OPENROUTER_MODEL, DEEPSEEK_OR_MODELO),
+      extra: {}, maxTokens: DEEPSEEK_MAX_TOKENS, cabeceras: OPENROUTER_CABECERAS,
+      variableClave: 'OPENROUTER_API_KEY', variableModelo: 'DEEPSEEK_OPENROUTER_MODEL' };
   }
   return { id: 'deepseek', nombre: 'DeepSeek', url: urlDeepseek(env), clave: env.DEEPSEEK_API_KEY,
     modelo: modeloDeepseek(env), extra: {}, maxTokens: DEEPSEEK_MAX_TOKENS,
@@ -706,7 +726,8 @@ function limpiarTextoPagina(s) {
 /** GET /api/factura-ia — salud: solo dice si está configurado (nunca la clave). */
 export function onRequestGet(context) {
   const env = context.env || {};
-  const hay = Boolean(env.DEEPSEEK_API_KEY);
+  const dsCfg = lectorCfg(env, 'deepseek', true);   // 609 · directo o por OpenRouter
+  const hay = Boolean(dsCfg.clave);
   const hayGroq = Boolean(env.GROQ_API_KEY);
   const orCfg = lectorCfg(env, 'openrouter', true);   // 607
   const hayOr = Boolean(orCfg.clave && orCfg.modelo);
@@ -717,7 +738,8 @@ export function onRequestGet(context) {
     servicio: 'lector-facturas-casamota',
     lector: 'DeepSeek',
     configurado: hay,
-    modelos: hay ? [`DeepSeek · ${modeloDeepseek(env)}`] : [],
+    modelos: hay ? [`DeepSeek · ${dsCfg.modelo}${dsCfg.viaOpenRouter ? ' (vía OpenRouter)' : ''}`] : [],
+    deepseek_via: dsCfg.viaOpenRouter ? 'openrouter' : 'directo',
     // 598 · IA de respaldo (solo a mano, con el botón «Probar con la otra IA»)
     respaldo: hayGroq,
     modelos_respaldo: hayGroq
@@ -831,7 +853,7 @@ async function atender(context) {
     : '';
   return json({
     ok: true, lector: cfg.id, fuente: entrada.archivo ? 'archivo' : (entrada.texto ? 'texto' : 'foto'),
-    modelo: `${cfg.nombre} · ${cfg.modelo}${entrada.archivo ? ' · archivo de texto' : (entrada.texto ? ' · texto del PDF' : '')}`,
+    modelo: `${cfg.nombre} · ${cfg.modelo}${cfg.viaOpenRouter ? ' · vía OpenRouter' : ''}${entrada.archivo ? ' · archivo de texto' : (entrada.texto ? ' · texto del PDF' : '')}`,
     aviso_modelo: avisoModelo, factura,
   });
 }
@@ -843,13 +865,16 @@ async function atender(context) {
  * Ocupado (429/503) o fallo suyo (5xx) → status 429 + espera: el panel reintenta solo.
  * Todo dentro de PRESUPUESTO_MS (595: Cloudflare corta hacia los 100 s). */
 async function probarIA(cfg, entrada, aviso) {
-  const N = cfg.nombre, modelo = cfg.modelo, groq = cfg.id === 'groq', or = cfg.id === 'openrouter';
+  // 609 · `or` = la llamada va por OpenRouter (botón OpenRouter o DeepSeek por OpenRouter):
+  // mismos avisos de saldo y errores del proveedor
+  const N = cfg.nombre, modelo = cfg.modelo, groq = cfg.id === 'groq', or = cfg.id === 'openrouter' || !!cfg.viaOpenRouter;
   const fin = Date.now() + PRESUPUESTO_MS;
   let motivo = '';
   let sinExtra = false;
   // 607 · OpenRouter: UN intento sin modo JSON (no todos sus modelos lo admiten
   // y cada llamada se cobra; las instrucciones ya piden «SOLO un objeto JSON»)
-  const modos = or ? [false] : [true, false];
+  // 609 · DeepSeek (directo o por OpenRouter) mantiene sus 2 intentos: modo JSON y sin él
+  const modos = cfg.id === 'openrouter' ? [false] : [true, false];
   for (let k = 0; k < modos.length; k++) {
     const modoJson = modos[k];
     const queda = fin - Date.now();
