@@ -272,8 +272,26 @@
     return S.prov.find(p => String(p.id) === String(id)) || null;
   }
 
+  /* 608 · «Cargando líneas…» SE QUEDABA PARA SIEMPRE tras guardar una recepción.
+   * Causa: si ya había una carga en curso, cargar() volvía AL INSTANTE sin
+   * esperar; la recepción nueva se abría y leía sus líneas, y después la carga
+   * vieja terminaba y vaciaba la caché de líneas (S.recLineas = {}) y repintaba:
+   * la fila abierta se quedaba sin líneas y nadie las volvía a pedir.
+   * Ahora: (1) quien llama a cargar() con otra carga en curso ESPERA a que
+   * termine y vuelve a cargar (los datos cambiaron); (2) al terminar cualquier
+   * carga, si hay una recepción abierta se vuelven a pedir sus líneas. */
+  let _carga = null;
+  const _pidiendoLineas = {};   // 608 · recepción → petición de líneas en curso
   async function cargar() {
-    if (S.cargando) return;
+    if (_carga) {
+      try { await _carga; } catch (e) { /* la otra carga ya avisó */ }
+      if (_carga) return _carga;   // otro que esperaba ya lanzó la nueva
+    }
+    _carga = cargarAhora();
+    try { return await _carga; } finally { _carga = null; }
+  }
+
+  async function cargarAhora() {
     S.cargando = true;
     if (!S.cargado) pintarCargando();
     try {
@@ -297,7 +315,10 @@
     } finally {
       S.cargando = false;
     }
+    // 608 · la recepción abierta vuelve a pedir sus líneas (la caché se acaba de vaciar)
+    if (S.abierta != null && !S.rec.some(r => String(r.id) === String(S.abierta))) S.abierta = null;
     pintarTodo();
+    if (S.abierta != null && !S.recLineas[S.abierta]) await cargarLineas(S.abierta);
   }
 
   // ─── Pintar ────────────────────────────────────────────────────────────────
@@ -714,6 +735,12 @@
           <td><i class="fas fa-chevron-${abierta ? 'up' : 'down'} ct-gris"></i></td>
         </tr>${det}`;
     }).join('');
+    // 608 · red de seguridad: fila abierta sin líneas y sin petición en curso → se piden
+    // (así «Cargando líneas…» nunca se queda colgado, venga de donde venga)
+    const ab = S.abierta;
+    if (ab != null && !S.recLineas[ab] && !_pidiendoLineas[String(ab)] && S.rec.some(r => String(r.id) === String(ab))) {
+      setTimeout(() => { if (String(S.abierta) === String(ab) && !S.recLineas[ab]) cargarLineas(ab); }, 0);
+    }
   }
 
   /* 553f · Quién editó (lista del Personal que ya carga el panel). */
@@ -739,15 +766,28 @@
     if (!forzarAbrir && String(S.abierta) === String(id)) { S.abierta = null; pintarHist(); return; }
     S.abierta = id;
     pintarHist();
-    if (!S.recLineas[id]) {
+    if (!S.recLineas[id]) await cargarLineas(id);
+  }
+
+  /* 608 · Pide las líneas de UNA recepción (una sola petición a la vez por
+   * recepción) y repinta. Si falla, avisa y cierra la fila: nunca se queda en
+   * «Cargando líneas…». */
+  function cargarLineas(id) {
+    const k = String(id);
+    if (_pidiendoLineas[k]) return _pidiendoLineas[k];
+    _pidiendoLineas[k] = (async () => {
       try {
-        S.recLineas[id] = await rpc('conta_leer_recepcion_lineas', { p_id: id }, true);
+        const ls = await rpc('conta_leer_recepcion_lineas', { p_id: id }, true);
+        S.recLineas[id] = Array.isArray(ls) ? ls : [];
       } catch (e) {
         toast(e.message, 'error');
-        S.abierta = null;
+        if (String(S.abierta) === k) S.abierta = null;
+      } finally {
+        delete _pidiendoLineas[k];
       }
       pintarHist();
-    }
+    })();
+    return _pidiendoLineas[k];
   }
 
   // ─── 565 · Parte 4: actualizar el costo del catálogo, producto por producto ──
@@ -759,7 +799,8 @@
   async function abrirCostos(id, auto) {
     let ls = S.recLineas[id];
     try {
-      if (!ls) ls = S.recLineas[id] = await rpc('conta_leer_recepcion_lineas', { p_id: id }, true);
+      if (!ls) { await cargarLineas(id); ls = S.recLineas[id]; }   // 608
+      if (!ls) return;   // falló: cargarLineas ya avisó
     } catch (e) { if (!auto) toast(e.message, 'error'); return; }
     const grupos = {};
     (ls || []).forEach(l => {
