@@ -1827,17 +1827,30 @@
     if (est) est.innerHTML = estadoCodigo(l);
   }
 
+  /* 610 · IMPORTE NETO = suma de las líneas + ITBIS de las líneas (pedido del
+   * dueño, factura MercaSID 3104942407: 89,995.50 + 16,199.19 = 106,194.69).
+   * Antes, con «Total de la factura» vacío, se pagaba SOLO la suma sin ITBIS.
+   * El ITBIS se suma de TODAS las líneas facturadas (igual que el pie del
+   * proveedor). Si se escribe el total a mano, manda el total escrito. */
+  function itbisLineas() {
+    return r2(S.lineas.reduce((a, l) => {
+      const v = num(l.itbis);
+      return a + (v !== null && !isNaN(v) && v > 0 ? v : 0);
+    }, 0));
+  }
   function totalesRec() {
     const suma = r2(S.lineas.reduce((a, l) => a + importe(l), 0));
+    const itbis = itbisLineas();
+    const neto = r2(suma + itbis);
     const t = num($('ctRecTotal')?.value);
     const total = (t === null || isNaN(t)) ? null : r2(t);
-    return { suma, total, monto: total !== null ? total : suma };
+    return { suma, itbis, neto, total, monto: total !== null ? total : neto };
   }
 
   function pintarTotalesRec() {
     const box = $('ctRecTotales');
     if (!box) return;
-    const { suma, total, monto } = totalesRec();
+    const { suma, itbis, total, monto } = totalesRec();
     const sin = S.lineas.filter(l => !l.producto_id).length;
     const nNo = S.lineas.filter(l => !recibida(l)).length;
     const nFal = S.lineas.filter(l => faltaDe(l) > 0).length;   // 590
@@ -1847,7 +1860,7 @@
     box.innerHTML = `
       <div><span>Líneas</span><b>${S.lineas.length}${sin ? ` <small class="ct-noemp-txt">(${sin} no emparejada${sin === 1 ? '' : 's'})</small>` : ''}${nNo ? ` <small class="ct-cred-txt">(${nNo} no recibida${nNo === 1 ? '' : 's'})</small>` : ''}${nFal ? ` <small class="ct-cred-txt">(${nFal} con faltante)</small>` : ''}</b></div>
       <div><span>Suma de las líneas</span><b>${money(suma)}</b></div>
-      ${filasImpuesto(suma, total, dif)}
+      ${filasImpuesto(suma, total, dif, itbis)}
       ${filasCosteo()}
       ${pieFactura(monto, p, fecha)}`;
     const btn = $('ctRecConfirmar');
@@ -1857,7 +1870,7 @@
   /* 558/559 · Entre la suma y el pie: desglose leído del pie de la factura
    * (subtotal, descuento, ITBIS) y avisos si no cuadra. Sin desglose leído,
    * lo que el total pasa de la suma es el ITBIS (558). Solo se muestra. */
-  function filasImpuesto(suma, total, dif) {
+  function filasImpuesto(suma, total, dif, itbis) {
     const T = S.iaTot;
     const fila = (t, v) => `<div><span>${t}</span><b>${v}</b></div>`;
     const aviso = (t, v) => `<div class="ct-dif"><span><i class="fas fa-triangle-exclamation"></i> ${t}</span>${v ? `<b>${v}</b>` : ''}</div>`;
@@ -1867,6 +1880,14 @@
     if (T && T.itbis !== null) h += fila('ITBIS de la factura', money(T.itbis));
     if (total !== null) h += fila('Total escrito de la factura', money(total));
     if (!T || T.itbis === null) {
+      // 610 · las líneas ya traen su ITBIS: el total escrito se compara con líneas + ITBIS
+      if (itbis > 0) {
+        const neto = r2(suma + itbis);
+        if (total !== null && Math.abs(total - neto) >= 0.01) {
+          h += aviso(`El total escrito no cuadra con la suma de las líneas + su ITBIS (${money(neto)})`, money(r2(total - neto)));
+        }
+        return h;
+      }
       if (total !== null && dif >= 0.01) h += fila('ITBIS de la factura', money(dif));
       if (total !== null && dif <= -0.01) h += aviso('El total es menor que la suma', money(dif));
       return h;
@@ -1948,8 +1969,8 @@
     const credHtml = cred > 0
       ? `<div><span>Total de la factura</span><b>${money(monto)}</b></div>
          <div class="ct-cred-txt"><span>Créditos disponibles (no recibido)</span><b>− ${money(cred)}</b></div>
-         <div class="mp-totales__tot"><span>A pagar</span><b>${money(r2(monto - cred))}</b></div>`
-      : `<div class="mp-totales__tot"><span>Factura por pagar</span><b>${money(monto)}</b></div>`;
+         <div class="mp-totales__tot"><span>Importe Neto a Pagar</span><b>${money(r2(monto - cred))}</b></div>`
+      : `<div class="mp-totales__tot"><span>Importe Neto a Pagar</span><b>${money(monto)}</b></div>`;   // 610 · antes «Factura por pagar»
     let ven = '';
     if (E && fecha === E.fecha && E.vencimiento) {
       ven = `<div class="ct-vence"><span>Vence el</span><b>${fFecha(E.vencimiento)}</b></div>`;
@@ -2057,8 +2078,11 @@
     $('ctRecFecha').value = S.edit.fecha;
     /* Total vacío = suma de líneas (igual que al crear); solo se rellena si la
      * factura quedó por un monto distinto de la suma. */
-    $('ctRecTotal').value = (r.monto_factura != null && Math.abs(Number(r.monto_factura) - Number(r.suma_lineas)) >= 0.01)
-      ? String(r2(r.monto_factura)) : '';
+    // 610 · tampoco se rellena si la factura quedó por líneas + ITBIS (es lo que sale solo)
+    const itbEd = r2((ls || []).reduce((a, l) => a + (Number(l.itbis) > 0 ? Number(l.itbis) : 0), 0));
+    const mf = Number(r.monto_factura), sl = Number(r.suma_lineas);
+    $('ctRecTotal').value = (r.monto_factura != null && Math.abs(mf - sl) >= 0.01 && Math.abs(mf - r2(sl + itbEd)) >= 0.01)
+      ? String(r2(mf)) : '';
     $('ctRecPct').value = Number(r.factura_pct) > 0 ? String(Number(r.factura_pct)) : '';
     $('ctRecDias').value = Number(r.factura_dias) > 0 ? String(Number(r.factura_dias)) : '';
     $('ctRecNotas').value = r.notas || '';
@@ -2247,13 +2271,14 @@
     if (tRaw !== null && (isNaN(tRaw) || tRaw <= 0)) return errorRec(ERRORES.TOTAL_INVALIDO, 'ctRecTotal');
     let pp;
     try { pp = leerProntoPago('ctRecPct', 'ctRecDias'); } catch (e) { return errorRec(e.message, 'ctRecPct'); }
-    const { suma, total, monto } = totalesRec();
+    const { suma, itbis, neto, total, monto } = totalesRec();
     const E = S.edit, solo = soloEmparejar();
     if (monto <= 0) return errorRec(ERRORES.TOTAL_CERO);
     const cred = creditoRec();
     if (cred > monto) return errorRec(ERRORES.CREDITO_MAYOR_QUE_FACTURA);
-    if (!solo && total !== null && Math.abs(total - suma) >= 0.01 &&
-        !confirm(`El total escrito (${money(total)}) no coincide con la suma de las líneas (${money(suma)}).\n\nLa factura por pagar ${E ? 'quedará' : 'se creará'} por ${money(total)}. ¿Continuar?`)) return;
+    // 610 · se compara con líneas + ITBIS (el importe neto que sale solo)
+    if (!solo && total !== null && Math.abs(total - neto) >= 0.01 &&
+        !confirm(`El total escrito (${money(total)}) no coincide con la suma de las líneas${itbis > 0 ? ' + su ITBIS' : ''} (${money(neto)}).\n\nEl importe neto a pagar ${E ? 'quedará' : 'será'} de ${money(total)}. ¿Continuar?`)) return;
     const sin = S.lineas.filter(l => !l.producto_id).length;
     if (sin && !confirm(`${plural(sin, 'línea queda', 'líneas quedan')} «No emparejado» (cuentan para el total, no tocan ningún producto). ¿Continuar?`)) return;
 
@@ -2263,7 +2288,9 @@
         const datos = {
           proveedor_id: provId, numero_factura: numero, fecha, origen: S.origen,
           pronto_pago_pct: pp.pct, pronto_pago_dias: pp.dias,
-          total_factura: total, notas: $('ctRecNotas').value.trim(), ncf,
+          // 610 · sin total escrito: la factura queda por líneas + ITBIS (null = solo la suma, como antes)
+          total_factura: total !== null ? total : (itbis > 0 ? neto : null),
+          notas: $('ctRecNotas').value.trim(), ncf,
           lineas: S.lineas.map(l => ({
             producto_id: l.producto_id || null,
             codigo: String(l.codigo || '').trim(),

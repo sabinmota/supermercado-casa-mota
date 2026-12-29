@@ -10,7 +10,7 @@
   <script>
     /* ── Forzar versión correcta ── */
     (function(){
-      const VER = '558';
+      const VER = '559';
       const KEY = 'cm_admin_ver';
       const stored = sessionStorage.getItem(KEY);
       if (stored !== VER) {
@@ -1098,7 +1098,7 @@
             </div>
             <div class="form-group">
               <label for="ctRecTotal">Total de la factura</label>
-              <input type="text" class="form-input" id="ctRecTotal" inputmode="decimal" placeholder="Vacío = suma de líneas" />
+              <input type="text" class="form-input" id="ctRecTotal" inputmode="decimal" placeholder="Vacío = líneas + ITBIS" />
             </div>
             <div class="form-group">
               <label>Pronto pago</label>
@@ -4230,7 +4230,7 @@
   <!-- 523 · Mayoristas: lista, alta y pedido al por mayor (seguridad/99-100) -->
   <script src="js/mayoristas-panel.js?v=1"></script>
   <!-- 553 · Contabilidad: proveedores, cuentas por pagar, recepción (seguridad/111) -->
-  <script src="js/conta.js?v=43"></script>
+  <script src="js/conta.js?v=44"></script>
   <!-- Vigilancia de pedidos: auto-refresco cada 30 s + aviso sonoro -->
   <script src="js/pedidos-vigilancia.js?v=10"></script>
   <!-- Módulos extras: Reportes, Cupones, Notificaciones, PDF -->
