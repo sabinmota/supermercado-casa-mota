@@ -177,6 +177,9 @@ label.ct-ncf-lbl { color: #ea580c; }
 .ct-in--emp { width: 58px; text-align: right; }
 .ct-l__cu { padding-top: 14px !important; white-space: nowrap; min-width: 96px; }
 .ct-cu-nota { display: block; margin-top: 3px; font-size: .68rem; color: #8a918d; white-space: nowrap; font-weight: 400; }
+/* 131 · costo por unidad tomado del archivo (.md) */
+.ct-cu-archivo { color: #1d5fa8; }
+.ct-cu-archivo .ct-link { font-size: .68rem; }
 /* 564 · Prueba de un renglón (costo sin / con ITBIS) en los totales */
 .ct-prueba { display: block !important; margin-top: 4px; padding: 8px 10px; border-radius: 8px; background: #eef4fa; color: #23415c; font-size: .8rem; line-height: 1.35; }
 .ct-prueba small { display: block; margin-top: 2px; font-size: .74rem; color: #3d5a73; }

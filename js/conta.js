@@ -1668,7 +1668,13 @@
     return { estado: 'no', suma, pie, n: ex.length };
   }
 
+  /* 131 · Costo por unidad que trae el archivo (.md): manda sobre el cálculo
+   * (decisión del dueño 29-dic, Pimco 1115197). Se quita con «usar el cálculo». */
+  const costoArchivo = l => { const v = Number(l && l.cuArch); return v > 0 && isFinite(v) ? v : null; };
+
   function costoUnidad(l) {
+    const ca = costoArchivo(l);
+    if (ca !== null) return { valor: ca, archivo: true };
     const c = num(l.cantidad), e = num(l.empaque), it = num(l.itbis);
     if (!(c > 0) || l.costo === '' || isNaN(num(l.costo))) return { motivo: 'falta cantidad o costo' };
     if (esCero(l)) {   // 565 · regalo: toma el costo licuado de la línea cobrada
@@ -1692,6 +1698,12 @@
   }
   function celdaCostoUnidad(l) {
     const cu = costoUnidad(l);
+    if (cu.archivo) {   // 131
+      const i = S.lineas.indexOf(l);
+      return `<b title="${cu.valor.toFixed(4)} exacto · costo por unidad que trae el archivo">${money(r2(cu.valor))}</b>` +
+        `<small class="ct-cu-nota ct-cu-archivo"><i class="fas fa-file-lines"></i> del archivo` +
+        `${soloEmparejar() ? '' : ` · <button type="button" class="ct-link" data-act="quitarcuarch" data-i="${i}" title="Quitar el costo del archivo y usar el cálculo del sistema">usar el cálculo</button>`}</small>`;
+    }
     if (cu.cero) return `<span class="ct-gris">—</span><small class="ct-cu-nota" title="Línea en 0.00 que no repite ningún producto cobrado (envase, etc.)">${esc(cu.motivo)}</small>`;
     const reg = cu.regalo !== undefined
       ? `<small class="ct-cu-nota"><span class="ct-regalo">Regalo</span> se licúa con «${esc(String(S.lineas[cu.regalo].descripcion || S.lineas[cu.regalo].codigo || '').slice(0, 22))}»</small>` : '';
@@ -1943,7 +1955,7 @@
     S.lineas.forEach(l => {
       if (!recibida(l) || !(num(l.itbis) > 0) || esCero(l)) return;
       const cu = costoUnidad(l);
-      if (cu.valor === undefined) return;
+      if (cu.valor === undefined || cu.archivo) return;   // 131 · el del archivo no se «prueba»
       if (!mejor || importe(l) > importe(mejor.l)) mejor = { l, cu };
     });
     if (!mejor) return '';
@@ -2097,6 +2109,7 @@
       ...(l.und_caja != null ? { empaque: String(Number(l.und_caja)), empDesc: false } : empaqueInicial(null, l.descripcion)),
       itbis: l.itbis != null ? String(Number(l.itbis)) : '',
       manual: !!l.producto_id,   // lo ya emparejado no se toca al volver a emparejar
+      cuArch: Number(l.costo_unidad_archivo) > 0 ? Number(l.costo_unidad_archivo) : null,   // 131
     }));
     irTab('recepcion');
     pintarModoEdicion();
@@ -2307,6 +2320,8 @@
               : (l.itbis !== '' && l.itbis != null && !isNaN(num(l.itbis)) && num(l.itbis) >= 0 ? r2(num(l.itbis)) : null),
             // 565 · regalo → número (orden) de la línea cobrada en la que se licúa
             regalo_de: (() => { const j = pagadaDe(l); return j >= 0 ? j + 1 : null; })(),
+            // 131 · costo por unidad del archivo (.md): la base lo guarda tal cual (null = cálculo)
+            costo_unidad_archivo: costoArchivo(l) !== null ? Math.round(costoArchivo(l) * 10000) / 10000 : null,
           })),
         };
         const txtCred = r => (Number(r && r.credito) > 0)
@@ -3028,6 +3043,7 @@
       itbisAuto: x.gravado === true && !(Number(x.itbis) > 0),
       tasa: Number(f.tasa_itbis) > 0 ? Number(f.tasa_itbis) : 18,
       precioCorr: !!x.precio_corregido,
+      cuArch: Number(x.costo_unidad_archivo) > 0 ? Number(x.costo_unidad_archivo) : null,   // 131
     }));
     nuevas.forEach(itbisAutoLinea);   // 575
     const nBonifPie = bonifPorPie(nuevas, tot);
@@ -3053,8 +3069,10 @@
     const pie = tot.itbis !== null
       ? ` ITBIS leído: <b>${money(tot.itbis)}</b>.`
       : (tot.total === null ? ' <b>No encontró el total de la factura: escríbelo a mano.</b>' : ' No encontró el ITBIS en el pie.');
+    const nArch = nuevas.filter(l => costoArchivo(l) !== null).length;   // 131
     const extra =
       (provIa ? `<br>${provIa}` : '') +
+      (nArch ? `<br><i class="fas fa-file-lines"></i> <b>${plural(nArch, 'costo por unidad tomado', 'costos por unidad tomados')} del archivo</b> tal cual (no se recalculan). Si en alguna línea prefieres el cálculo del sistema, pulsa «usar el cálculo».` : '') +
       (nSinItb ? `<br><i class="fas fa-circle-info"></i> <b>Factura sin ITBIS</b>: el pie no trae impuesto y las líneas suman el total, así que se puso ITBIS 0 en ${plural(nSinItb, 'línea', 'líneas')}.` : '') +
       (nuevas.some(l => l.itbisAuto) ? `<br><i class="fas fa-percent"></i> <b>${plural(nuevas.filter(l => l.itbisAuto).length, 'línea gravada', 'líneas gravadas')}</b> sin ITBIS por línea: se calculó con el ${esc(nuevas.find(l => l.itbisAuto).tasa)} % del pie (antes del ITBIS se resta el descuento invisible del proveedor). ${nuevas.filter(l => l.exenta).length ? `${plural(nuevas.filter(l => l.exenta).length, 'línea', 'líneas')} en NO GRAVADO van exentas.` : ''}` : '') +
       (nuevas.some(l => l.precioCorr) ? `<br><i class="fas fa-wrench"></i> <b>${plural(nuevas.filter(l => l.precioCorr).length, 'precio corregido', 'precios corregidos')}</b> con el importe impreso de su línea (la IA lo había leído de otra fila): revísalos con la foto.` : '') +
@@ -3150,6 +3168,9 @@
         else verRecepcion(id);
       }
       else if (act === 'quitar') { if (!soloEmparejar()) { S.lineas.splice(i, 1); pintarLineas(); pintarTotalesRec(); } }
+      else if (act === 'quitarcuarch') {   // 131 · volver al cálculo del sistema en esa línea
+        if (!soloEmparejar() && S.lineas[i]) { S.lineas[i].cuArch = null; repintarCostos(); pintarTotalesRec(); }
+      }
       else if (act === 'editrec') editarRecepcion(id);
       else if (act === 'borrarrec') borrarRecepcion(id);   // 571
       else if (act === 'costosrec') abrirCostos(id, false);

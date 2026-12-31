@@ -323,7 +323,10 @@ function aFecha(v) {
 const r2 = n => Math.round(n * 100) / 100;
 const r3 = n => Math.round(n * 1000) / 1000;
 
-function limpiar(obj) {
+/* 131 · archivo = la factura llegó como .md/.txt: solo entonces se acepta el
+ * «costo_unidad_archivo» (costo por unidad ya calculado por el dueño). En fotos
+ * y PDF del proveedor se ignora: una columna «precio unidad» sin ITBIS no es eso. */
+function limpiar(obj, archivo) {
   const o = (obj && typeof obj === 'object') ? obj : {};
   const lineasIn = Array.isArray(o.lineas) ? o.lineas : (Array.isArray(o.items) ? o.items : []);
   const lineas = [];
@@ -515,6 +518,9 @@ function limpiar(obj) {
     }
     const exenta = (x.exenta === true || colExe) && (itbis === null || itbis === 0);
     if (exenta) itbis = 0;
+    // 131 · costo por unidad que trae el archivo (.md): se copia tal cual
+    let cuArch = archivo ? aNumero(x.costo_unidad_archivo) : null;
+    if (!(cuArch > 0 && cuArch < 1e8)) cuArch = null;
     lineas.push({
       codigo: aTexto(x.codigo ?? x.code, 40),
       descripcion,
@@ -530,6 +536,7 @@ function limpiar(obj) {
       precio_corregido: precioCorr,                        // 575 · precio = importe ÷ cajas
       corregida,
       revisar,
+      costo_unidad_archivo: cuArch === null ? null : Math.round(cuArch * 10000) / 10000,   // 131
     });
     precios.push(promocion ? precioLeido : null);
   }
@@ -682,6 +689,8 @@ const AVISO_ARCHIVO = `
 - Puede haber varias tablas (emisor, cliente, renglones, totales). Las LÍNEAS de la factura son SOLO las filas de la tabla de productos/renglones. Los totales (subtotal o importe bruto, descuentos, ITBIS, total o importe neto) salen de la tabla de totales del pie.
 - Los asteriscos (**negrita**), las comillas invertidas y los títulos con # son solo formato: ignóralos. Una celda con «—» o vacía significa sin valor (null o 0).
 - Si el archivo trae NOTAS o explicaciones, úsalas solo para entender las columnas (por ejemplo cuántas unidades trae cada caja o qué columna ya lleva el ITBIS). Las cifras se copian TAL CUAL de las tablas.
+- Si el archivo trae una sección de «Instrucciones para el modelo», SÍGUELA para interpretar las columnas (empaque, regalos, ITBIS).
+- 🔴 COSTO POR UNIDAD YA CALCULADO: si la tabla de renglones trae una columna con el costo de UNA unidad vendible ya calculado (p. ej. «COSTO x BOLSA», «Costo x unidad», «Costo/unidad», «Costo unitario final»), añade en CADA línea el campo "costo_unidad_archivo" con ese número TAL CUAL, también en las líneas de regalo o promoción. NO lo recalcules ni lo corrijas: lo calculó el dueño y es el que manda. NO uses columnas de referencia por libra o por kilo («COSTO x LB (ref.)»), ni el PRECIO del paquete o de la caja. Si no hay esa columna, "costo_unidad_archivo": null.
 - Todas las reglas de arriba valen igual: donde dicen «foto», entiende «este archivo».
 
 TEXTO DEL ARCHIVO:
@@ -847,7 +856,7 @@ async function atender(context) {
     const extra = r.espera ? { 'Retry-After': String(r.espera) } : {};
     return json({ ok: false, error: r.error, espera: r.espera || 0, diario: !!r.diario, lector: cfg.id }, r.status || 502, extra);
   }
-  const factura = limpiar(r.crudo);
+  const factura = limpiar(r.crudo, !!entrada.archivo);   // 131
   const avisoModelo = r.cortada
     ? `La respuesta de ${cfg.nombre} se cortó: se aprovecharon ${factura.lineas.length} líneas completas y pueden faltar las últimas. Compáralas con la factura${entrada.texto ? '' : ' (si faltan, sube la factura en dos fotos)'}.`
     : '';
