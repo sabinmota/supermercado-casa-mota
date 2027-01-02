@@ -815,6 +815,9 @@
       const actual = p && p.costo !== null && p.costo !== undefined && p.costo !== '' && !isNaN(Number(p.costo)) ? Number(p.costo) : null;
       const nuevo = (!g.pend && g.u > 0) ? r2(g.s / g.u) : null;
       return { id: g.id, nombre: p ? p.name : g.desc, actual, nuevo,
+               // 611 · código de barras (y el alternativo) del producto, para reconocerlo
+               barcode: p ? String(p.barcode || '').trim() : '',
+               barcodeAlt: p ? String(p.barcode_alt || '').trim() : '',
                igual: nuevo !== null && actual !== null && Math.abs(nuevo - actual) < 0.005 };
     });
     if (auto && !filas.some(f => f.nuevo !== null && !f.igual)) return;
@@ -838,7 +841,10 @@
         ? '<span class="ct-pend" title="Falta und/caja o ITBIS en la recepción">Pendiente</span>'
         : (f.igual ? '<small class="ct-gris">igual</small>'
           : `<input type="checkbox" class="ct-costo-chk" data-ci="${i}" aria-label="Actualizar el costo de ${esc(f.nombre)}" />`);
-      return `<tr><td class="ct-rc">${chk}</td><td>${esc(f.nombre)}</td>
+      const cb = f.barcode
+        ? `${esc(f.barcode)}${f.barcodeAlt && f.barcodeAlt !== f.barcode ? `<small class="ct-gris" title="Código alternativo">alt. ${esc(f.barcodeAlt)}</small>` : ''}`
+        : (f.barcodeAlt ? `<small class="ct-gris" title="Código alternativo">alt. ${esc(f.barcodeAlt)}</small>` : '<span class="ct-gris">sin código</span>');
+      return `<tr><td class="ct-rc">${chk}</td><td class="ct-costo-cb">${cb}</td><td>${esc(f.nombre)}</td>
         <td class="n">${f.actual === null ? '<span class="ct-gris">sin costo</span>' : money(f.actual)}</td>
         <td class="n"><b>${f.nuevo === null ? '—' : money(f.nuevo)}</b></td>
         <td class="n">${cambio}</td></tr>`;
